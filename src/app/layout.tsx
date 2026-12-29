@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Source_Sans_3, Source_Serif_4 } from "next/font/google";
+import { Clarity } from "@/components/Clarity";
 import { CapturaErros } from "@/components/Erros";
+import { CLARITY_ID } from "@/lib/clarity";
 import { site } from "@/lib/site";
 import "./globals.css";
 
@@ -18,7 +20,7 @@ export const viewport: Viewport = { themeColor: "#14233a", colorScheme: "light" 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="pt-BR" className={`${texto.variable} ${titulo.variable}`}>
-      <body><a href="#conteudo" className="pular">Ir para o conteúdo</a>{children}<CapturaErros /></body>
+      <body><a href="#conteudo" className="pular">Ir para o conteúdo</a>{children}<CapturaErros />{CLARITY_ID && <Clarity />}</body>
     </html>
   );
 }

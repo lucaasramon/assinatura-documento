@@ -1,21 +1,23 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { Sair } from "@/components/Sair";
 import { site } from "@/lib/site";
 import type { Pergunta } from "@/lib/seo";
 
-export function Marca() {
+export function Marca({ simples }: { simples?: boolean }) {
+  const Ligacao = simples ? Sair : Link;
   return (
-    <Link href="/" className="logo" aria-label={`${site.nome}, página inicial`}>
+    <Ligacao href="/" className="logo" aria-label={`${site.nome}, página inicial`}>
       <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><rect width="32" height="32" rx="3" fill="#1d4482" /><path d="M7 20.5c3.5-1 7.5-9.5 9.6-9.5 2 0-2.8 9-.9 9.3 1.7.2 3.2-4.3 4.7-4.3 1.3 0 .1 3.3 1.5 3.5 1 .1 2-.9 3.1-1.9M7 25h18" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" /></svg>
       {site.nome}
-    </Link>
+    </Ligacao>
   );
 }
 
 export function Topo({ simples }: { simples?: boolean }) {
   return (
     <header className="topo"><div className="largura">
-      <Marca />
+      <Marca simples={simples} />
       {!simples && <nav aria-label="Principal"><Link href="/#como-funciona">Como funciona</Link><Link href="/#seguranca">Segurança</Link><Link href="/validade-juridica">Validade jurídica</Link><Link href="/#duvidas">Dúvidas</Link></nav>}
     </div></header>
   );

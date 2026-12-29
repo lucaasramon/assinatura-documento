@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { chamar, ErroApi } from "@/lib/cliente/api";
+import { useFocoNaTela } from "@/lib/cliente/foco";
 import { msg } from "@/lib/cliente/texto";
 import { Paginas } from "./Paginas";
 import { QuadroComNome } from "./QuadroComNome";
@@ -16,11 +17,13 @@ export function Convidado({ id }: { id: string }) {
   // O código vem depois do "#": essa parte do endereço não é enviada ao servidor nem aparece em registros de acesso.
   const codigo = useSyncExternalStore(observarHash, () => window.location.hash.slice(1), () => null);
   const [doc, setDoc] = useState<Convidada | null>(null);
-  const [falha, setFalha] = useState<{ texto: string; definitiva: boolean } | null>(null);
+  const [falha, setFalha] = useState<{ texto: string; definitiva: boolean; talvez?: boolean } | null>(null);
   const [tentativa, setTentativa] = useState(0);
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const [enviada, setEnviada] = useState(false);
+  const incerto = useRef<string | null>(null); // código cujo envio falhou sem sabermos se o servidor recebeu
+  useFocoNaTela(enviada ? "enviada" : falha ? "falha" : doc && codigo ? "assinar" : null);
 
   useEffect(() => {
     if (codigo === null) return;
@@ -44,10 +47,13 @@ export function Convidado({ id }: { id: string }) {
     try {
       await chamar(`${api}/assinatura`, { method: "PUT", headers: { "Content-Type": "image/png", "X-Convite": codigo!, "X-Nome": encodeURIComponent(nome) }, body: png });
       setEnviada(true);
-      window.scrollTo(0, 0);
     } catch (e) {
-      if (e instanceof ErroApi && e.status === 404) setFalha({ texto: e.message, definitiva: true });
-      else setErro(msg(e));
+      const status = e instanceof ErroApi ? e.status : 0;
+      if (status === 0 || status >= 500) incerto.current = codigo;
+      if (status === 404) {
+        const talvez = incerto.current === codigo; // o link pode ter sido usado pela nossa própria tentativa anterior
+        setFalha({ texto: talvez ? "Sua assinatura pode já ter sido recebida. Confirme com quem enviou o link." : msg(e), definitiva: true, talvez });
+      } else setErro(msg(e));
     } finally { setOcupado(false); }
   }
 
@@ -57,7 +63,7 @@ export function Convidado({ id }: { id: string }) {
       <p>Se precisar de uma cópia, peça a essa pessoa.</p></div>
   );
   if (falha) return (
-    <div className="painel painel-unico"><h1>{falha.definitiva ? "Link não disponível" : "Não foi possível abrir"}</h1><p>{falha.texto}</p>
+    <div className="painel painel-unico"><h1>{falha.talvez ? "Não foi possível confirmar o envio" : falha.definitiva ? "Link não disponível" : "Não foi possível abrir"}</h1><p>{falha.texto}</p>
       {!falha.definitiva && <button className="botao" onClick={() => setTentativa((n) => n + 1)}>Tentar de novo</button>}</div>
   );
   if (!doc || !codigo) return <p role="status" className="painel painel-unico">Abrindo o documento…</p>;

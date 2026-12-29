@@ -59,6 +59,7 @@ async function converter(arquivo: File, tipo: "docx" | "txt"): Promise<Blob> {
   const quadro = document.createElement("iframe");
   quadro.setAttribute("sandbox", "allow-same-origin"); // sem allow-scripts: nada do documento é executado
   quadro.setAttribute("aria-hidden", "true");
+  quadro.setAttribute("data-clarity-mask", "true"); // reforço: o Clarity já foi encerrado antes de chegar aqui
   quadro.tabIndex = -1;
   quadro.style.cssText = "position:fixed;left:-20000px;top:0;width:1300px;height:1800px;border:0";
   quadro.srcdoc = "<!doctype html><meta charset=utf-8><body style='margin:0;background:#fff'></body>";

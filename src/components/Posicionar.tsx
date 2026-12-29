@@ -1,5 +1,6 @@
 "use client";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { flushSync } from "react-dom";
 import { juntar } from "@/lib/cliente/texto";
 import type { Posicao } from "@/lib/tipos";
 import { LIMITES } from "@/lib/site";
@@ -34,6 +35,7 @@ export function Posicionar({ url, assinaturas, marcas, setMarcas, registro, setR
   const [sel, setSel] = useState<number | null>(null);
   const [adicionando, setAdicionando] = useState(false);
   const seq = useRef(marcas.reduce((m, x) => Math.max(m, x.chave), 0));
+  const colocando = useRef(false); // o foco dado à marca nova não troca a assinatura escolhida
   const arrasto = useRef<{ x: number; y: number; m: Marca; tamanho: boolean; l: number; a: number } | null>(null);
 
   /** Altura da assinatura como fração da altura da página. */
@@ -55,6 +57,30 @@ export function Posicionar({ url, assinaturas, marcas, setMarcas, registro, setR
     setSel(m.chave);
   };
 
+  /** Põe mais uma marca da assinatura escolhida. Se for a primeira dela, escolhe a próxima que ainda não tem lugar. */
+  function acrescentar(pagina: number, onde: (m: Marca) => Marca) {
+    const chave = ++seq.current;
+    const largura = atual?.largura ?? (ativa.proporcao > 1.4 ? 0.28 : 0.16);
+    setMarcas((l) => [...l, onde({ chave, assinatura: ativa.id, pagina, x: 0, y: 0, largura })]);
+    setSel(chave);
+    setAdicionando(false);
+    const i = assinaturas.indexOf(ativa);
+    const proxima = [...assinaturas.slice(i + 1), ...assinaturas.slice(0, i)].find((a) => semLugar.includes(a));
+    if (!minhas.length && proxima) escolher(proxima.id);
+    return chave;
+  }
+  const focar = (seletor: string) => document.querySelector<HTMLElement>(seletor)?.focus();
+  /** Caminho de quem usa só o teclado: a marca nasce perto do fim da página, já com o foco, e as setas ajustam. */
+  function colocar(pagina: number) {
+    const existente = !adicionando && minhas.find((m) => m.pagina === pagina);
+    if (existente) return focar(`[data-marca="${existente.chave}"]`);
+    const n = marcas.filter((m) => m.pagina === pagina).length;
+    const chave = flushSync(() => acrescentar(pagina, (m) => ajustar({ ...m, x: 0.5 - m.largura / 2, y: 0.8 - (n % 7) * 0.1 })));
+    colocando.current = true;
+    focar(`[data-marca="${chave}"]`);
+    colocando.current = false;
+  }
+
   function tocar(e: React.MouseEvent<HTMLDivElement>, pagina: number) {
     const b = e.currentTarget.getBoundingClientRect();
     const px = (e.clientX - b.left) / b.width, py = (e.clientY - b.top) / b.height;
@@ -63,15 +89,7 @@ export function Posicionar({ url, assinaturas, marcas, setMarcas, registro, setR
       setMarcas((l) => l.map((m) => (m.chave === atual.chave ? por(m) : m)));
       setSel(atual.chave);
     } else if (marcas.length < LIMITES.posicoes) {
-      const chave = ++seq.current;
-      const largura = atual?.largura ?? (ativa.proporcao > 1.4 ? 0.28 : 0.16);
-      setMarcas((l) => [...l, por({ chave, assinatura: ativa.id, pagina, x: 0, y: 0, largura })]);
-      setSel(chave);
-      setAdicionando(false);
-      // Colocou a primeira desta pessoa: passa para a próxima que ainda não tem lugar.
-      const i = assinaturas.indexOf(ativa);
-      const proxima = [...assinaturas.slice(i + 1), ...assinaturas.slice(0, i)].find((a) => semLugar.includes(a));
-      if (!minhas.length && proxima) escolher(proxima.id);
+      acrescentar(pagina, por);
     }
   }
 
@@ -100,10 +118,13 @@ export function Posicionar({ url, assinaturas, marcas, setMarcas, registro, setR
       ArrowUp: (x) => ({ ...x, y: x.y - p }), ArrowDown: (x) => ({ ...x, y: x.y + p }),
       "+": (x) => ({ ...x, largura: x.largura + 0.02 }), "=": (x) => ({ ...x, largura: x.largura + 0.02 }), "-": (x) => ({ ...x, largura: x.largura - 0.02 }),
     };
-    if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); remover(m.chave); }
+    if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); remover(m); }
     else if (acoes[e.key]) { e.preventDefault(); trocar(m.chave, acoes[e.key]); }
   }
-  const remover = (chave: number) => { setMarcas((l) => l.filter((m) => m.chave !== chave)); setSel(null); };
+  function remover({ chave, pagina }: Marca) {
+    flushSync(() => { setMarcas((l) => l.filter((m) => m.chave !== chave)); setSel(null); });
+    focar(`[data-colocar="${pagina}"]`);
+  }
   const livres = medidas.map((_, pagina) => pagina).filter((p) => !minhas.some((m) => m.pagina === p));
   const cheio = marcas.length >= LIMITES.posicoes;
   function repetir() {
@@ -149,17 +170,18 @@ export function Posicionar({ url, assinaturas, marcas, setMarcas, registro, setR
       </aside>
       <Paginas url={url} aoMedir={setMedidas} camada={(pagina) => (
         <div className="folha-toque" onClick={(e) => tocar(e, pagina)}>
+          {!cheio && <button type="button" className="botao colocar" data-colocar={pagina} onClick={(e) => { e.stopPropagation(); colocar(pagina); }}>{varias ? `Colocar assinatura${deQuem} nesta página` : "Colocar nesta página"}</button>}
           {marcas.filter((m) => m.pagina === pagina).map((m) => {
             const dona = assinaturas.find((a) => a.id === m.assinatura);
             return dona && (
-            <div key={m.chave} className={`marca${atual?.chave === m.chave ? " marca-atual" : ""}`} tabIndex={0} role="group"
+            <div key={m.chave} data-marca={m.chave} className={`marca${atual?.chave === m.chave ? " marca-atual" : ""}`} tabIndex={0} role="group"
               aria-label={`Assinatura de ${dona.nome} na página ${pagina + 1}. Setas movem, mais e menos mudam o tamanho, Delete remove.`}
               style={{ left: `${m.x * 100}%`, top: `${m.y * 100}%`, width: `${m.largura * 100}%`, aspectRatio: dona.proporcao }}
-              onClick={(e) => e.stopPropagation()} onFocus={() => selecionar(m)} onKeyDown={(e) => tecla(e, m)}
+              onClick={(e) => e.stopPropagation()} onFocus={() => { if (!colocando.current) selecionar(m); }} onKeyDown={(e) => tecla(e, m)}
               onPointerDown={(e) => pegar(e, m, false)} onPointerMove={arrastar} onPointerUp={soltar} onPointerCancel={soltar}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={dona.imagem} alt="" draggable={false} />
-              <button type="button" className="marca-remover" aria-label="Remover assinatura" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); remover(m.chave); }}>×</button>
+              <button type="button" className="marca-remover" aria-label="Remover assinatura" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); remover(m); }}>×</button>
               <span className="marca-canto" onPointerDown={(e) => pegar(e, m, true)} onPointerMove={arrastar} onPointerUp={soltar} onPointerCancel={soltar} />
             </div>
             );

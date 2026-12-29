@@ -1,8 +1,8 @@
 "use client";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { chamar, enviarJson, ErroApi } from "@/lib/cliente/api";
+import { focarTitulo, useFocoNaTela } from "@/lib/cliente/foco";
+import { apagarRascunho, guardarRascunho, lerRascunho } from "@/lib/cliente/rascunho";
 import { juntar, msg, quando } from "@/lib/cliente/texto";
 import { PRECO_TEXTO } from "@/lib/site";
 import type { Estado } from "@/lib/tipos";
@@ -10,6 +10,7 @@ import { Assinaturas, PedirLink } from "./Assinaturas";
 import { Paginas } from "./Paginas";
 import { Posicionar, type Marca } from "./Posicionar";
 import { QuadroComNome } from "./QuadroComNome";
+import { Sair } from "./Sair";
 
 type Etapa = "desenhar" | "pagar" | "posicionar" | "baixar";
 const PASSOS = ["Enviar", "Assinar", "Pagar", "Posicionar", "Baixar"];
@@ -25,7 +26,6 @@ function etapaPossivel(e: Estado, pedida: Etapa): Etapa {
 
 export function Fluxo({ id }: { id: string }) {
   const api = `/api/documentos/${id}`;
-  const router = useRouter();
   const [estado, setEstado] = useState<Estado | null>(null);
   const [escolhida, setEscolhida] = useState<Etapa | null>(null);
   const [modo, setModo] = useState<"painel" | "desenhar" | "link">("painel"); // dentro da etapa Assinar
@@ -51,10 +51,12 @@ export function Fluxo({ id }: { id: string }) {
     setEstado(novo);
     setFatal(null);
     setEscolhida((e) => e ?? etapaInicial(novo));
-    setMarcas((l) => l.filter((m) => novo.assinaturas.some((a) => a.id === m.assinatura)));
+    const rascunho = antes ? null : lerRascunho(id);
+    if (rascunho) setRegistro(rascunho.registro);
+    setMarcas((l) => (rascunho?.marcas ?? l).filter((m) => m.pagina < novo.paginas && novo.assinaturas.some((a) => a.id === m.assinatura)));
     const chegaram = antes ? novo.assinaturas.filter((a) => a.origem === "link" && !antes.assinaturas.some((b) => b.id === a.id)) : [];
     if (chegaram.length) setAviso(`${juntar(chegaram.map((a) => a.nome))} ${chegaram.length > 1 ? "assinaram" : "assinou"} o documento.`);
-  }, []);
+  }, [id]);
   const atualizar = useCallback(async () => {
     const numero = ++pedido.current;
     try {
@@ -63,10 +65,12 @@ export function Fluxo({ id }: { id: string }) {
     } catch (e) {
       if (numero < aplicado.current) return;
       const status = e instanceof ErroApi ? e.status : 0;
-      if (status === 404 || status === 409) setFatal({ texto: msg(e), perdido: true });
-      else setFatal((f) => f ?? { texto: msg(e), perdido: false });
+      if (status === 404 || status === 409) {
+        apagarRascunho(id);
+        setFatal({ texto: msg(e), perdido: true });
+      } else setFatal((f) => f ?? { texto: msg(e), perdido: false });
     }
-  }, [api, aplicar]);
+  }, [api, id, aplicar]);
   useEffect(() => {
     void atualizar();
   }, [atualizar]);
@@ -76,7 +80,9 @@ export function Fluxo({ id }: { id: string }) {
   const tela = vazio ? "inicio" : modo;
   const imagem = (aid: string) => `${api}/assinaturas/${aid}`;
 
-  useEffect(() => { window.scrollTo(0, 0); }, [etapa, tela]);
+  const carregado = !!estado;
+  useEffect(() => { if (carregado) guardarRascunho(id, { marcas, registro }); }, [carregado, id, marcas, registro]);
+  useFocoNaTela(fatal && (fatal.perdido || !estado) ? "falha" : etapa && (etapa === "desenhar" ? tela : etapa));
   const ids = estado?.assinaturas.map((a) => a.id).join(" ") ?? "";
   useEffect(() => {
     for (const aid of ids.split(" ").filter(Boolean)) {
@@ -121,9 +127,14 @@ export function Fluxo({ id }: { id: string }) {
     // Quem assina sozinho segue direto. Com mais gente, a lista mostra quem falta.
     setEscolhida(novo.assinaturas.length > 1 || novo.convites.length ? "desenhar" : novo.pago ? "posicionar" : "pagar");
   });
+  /** Remove um item da lista. O botão clicado some com ele, então o foco vai para o título. */
+  const tirar = async (url: string) => {
+    aplicar(await chamar<Estado>(url, { method: "DELETE" }));
+    requestAnimationFrame(focarTitulo);
+  };
   const removerAssinatura = (aid: string, nome: string) => {
     if (!window.confirm(`Remover a assinatura de ${nome}? Será preciso assinar de novo para colocá-la no documento.`)) return;
-    void agir(async () => aplicar(await chamar<Estado>(imagem(aid), { method: "DELETE" })));
+    void agir(() => tirar(imagem(aid)));
   };
   const pedirLink = (nome: string) => agir(async () => {
     const antes = estado?.convites ?? [];
@@ -133,7 +144,7 @@ export function Fluxo({ id }: { id: string }) {
     setModo("painel");
     setEscolhida("desenhar");
   });
-  const cancelarLink = (cid: string) => agir(async () => aplicar(await chamar<Estado>(`${api}/convites/${cid}`, { method: "DELETE" })));
+  const cancelarLink = (cid: string) => agir(() => tirar(`${api}/convites/${cid}`));
   const assinar = () => agir(async () => {
     await enviarJson(`${api}/assinar`, { posicoes: marcas.map(({ assinatura, pagina, x, y, largura }) => ({ assinatura, pagina, x, y, largura })), registro });
     aplicar(await chamar<Estado>(api));
@@ -144,14 +155,16 @@ export function Fluxo({ id }: { id: string }) {
     if (!window.confirm("Apagar o documento agora? Ele não poderá ser recuperado.")) return;
     void agir(async () => {
       await chamar(api, { method: "DELETE" });
+      apagarRascunho(id);
       aplicado.current = Infinity; // nenhuma consulta pendente mostra "não disponível" durante a saída
-      router.push("/");
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- navegação completa de propósito
+      window.location.assign("/"); // navegação completa: ver Sair.tsx
     });
   };
 
   if (fatal && (fatal.perdido || !estado)) return (
     <div className="painel painel-unico"><h1>{fatal.perdido ? "Documento não disponível" : "Não foi possível abrir"}</h1><p>{fatal.texto}</p>
-      {fatal.perdido ? <Link className="botao" href="/#enviar">Enviar um documento</Link> : <button className="botao" onClick={() => void atualizar()}>Tentar de novo</button>}</div>
+      {fatal.perdido ? <Sair className="botao" href="/#enviar">Enviar um documento</Sair> : <button className="botao" onClick={() => void atualizar()}>Tentar de novo</button>}</div>
   );
   if (!estado || !etapa) return <p role="status" className="painel painel-unico">Abrindo o documento…</p>;
 
@@ -198,7 +211,7 @@ export function Fluxo({ id }: { id: string }) {
               <div className="painel-acoes">
                 <button className="botao botao-claro" onClick={() => setEscolhida("posicionar")}>Mudar a posição das assinaturas</button>
                 <button className="botao botao-claro" onClick={verAssinaturas}>Acrescentar ou mudar assinaturas</button>
-                <Link className="botao botao-claro" href="/#enviar">Assinar outro documento</Link>
+                <Sair className="botao botao-claro" href="/#enviar">Assinar outro documento</Sair>
                 <button className="botao-texto botao-perigo" disabled={ocupado} onClick={apagar}>Apagar o documento agora</button>
               </div>
             </>}
