@@ -1,0 +1,278 @@
+import "server-only";
+import { inflateSync, constants } from "node:zlib";
+import {
+  concatTransformationMatrix, drawObject, popGraphicsState, pushGraphicsState, degrees,
+  EncryptedPDFError, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObject, PDFPage, PDFRef, PDFStream,
+} from "pdf-lib";
+import sharp, { type OutputInfo } from "sharp";
+import { LIMITES } from "@/lib/site";
+import type { Posicao } from "@/lib/tipos";
+import { ErroPublico } from "./erro";
+
+/**
+ * Inspeção e reconstrução. O arquivo recebido NUNCA é guardado como veio nem devolvido a ninguém:
+ *  1. o tipo é decidido pelo conteúdo (primeiros bytes), não pelo nome;
+ *  2. PDFs com programa embutido, anexos ou ações automáticas são recusados;
+ *  3. o que passa é reconstruído em um PDF novo, só com as páginas visíveis;
+ *  4. imagens são decodificadas e regravadas ponto a ponto, o que descarta qualquer dado escondido.
+ */
+export interface Resultado { pdf: Uint8Array; paginas: number; avisos: string[] }
+
+const COMO_RESOLVER = "Abra o arquivo, escolha Imprimir > Salvar como PDF e envie o novo arquivo.";
+const n = (s: string) => PDFName.of(s);
+
+export async function inspecionar(bytes: Buffer, tipo: "pdf" | "imagem"): Promise<Resultado> {
+  const ehPdf = bytes.subarray(0, 5).toString("latin1") === "%PDF-";
+  if (tipo === "pdf") {
+    if (!ehPdf) throw new ErroPublico("Este arquivo não é um PDF de verdade, embora o nome indique isso.", 422);
+    return reconstruirPdf(bytes);
+  }
+  return imagemParaPdf(bytes);
+}
+
+// ------------------------------------------------------------------ imagens
+
+const assinaturaDeImagem = (b: Buffer) =>
+  b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) ? "jpeg"
+  : b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? "png"
+  : b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP" ? "webp"
+  : null;
+
+async function abrirImagem(bytes: Buffer, maxPixels: number) {
+  const formato = assinaturaDeImagem(bytes);
+  if (!formato) throw new ErroPublico("Este arquivo não é uma imagem JPG, PNG ou WebP válida.", 422);
+  const img = sharp(bytes, { limitInputPixels: maxPixels, failOn: "error" });
+  const meta = await img.metadata();
+  if (meta.format !== formato) throw new Error("formato divergente");
+  return img;
+}
+
+async function imagemParaPdf(bytes: Buffer): Promise<Resultado> {
+  let jpeg: { data: Buffer; info: OutputInfo };
+  try {
+    const img = await abrirImagem(bytes, 60_000_000);
+    jpeg = await img.rotate().resize(3000, 3000, { fit: "inside", withoutEnlargement: true })
+      .flatten({ background: "#ffffff" }).toColourspace("srgb").jpeg({ quality: 88 }).toBuffer({ resolveWithObject: true });
+  } catch (e) {
+    if (e instanceof ErroPublico) throw e;
+    throw new ErroPublico("A imagem está danificada ou é grande demais.", 422);
+  }
+  const doc = await PDFDocument.create();
+  const { width, height } = jpeg.info;
+  const escala = Math.min(595 / Math.min(width, height), 842 / Math.max(width, height));
+  const pagina = doc.addPage([width * escala, height * escala]);
+  pagina.drawImage(await doc.embedJpg(jpeg.data), { x: 0, y: 0, width: width * escala, height: height * escala });
+  return { pdf: await doc.save(), paginas: 1, avisos: [] };
+}
+
+/** Regrava o desenho da assinatura como PNG limpo e recorta as sobras transparentes. */
+export async function limparAssinatura(bytes: Buffer) {
+  try {
+    if (assinaturaDeImagem(bytes) !== "png") throw new Error("não é png");
+    const { data, info } = await (await abrirImagem(bytes, 8_000_000))
+      .resize(1600, 800, { fit: "inside", withoutEnlargement: true }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    let visiveis = 0;
+    for (let i = 3; i < data.length; i += 4) if (data[i] > 40) visiveis++;
+    if (visiveis < 60) throw new ErroPublico("A assinatura está vazia. Desenhe no quadro antes de continuar.", 422);
+    return await sharp(data, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer();
+  } catch (e) {
+    if (e instanceof ErroPublico) throw e;
+    throw new ErroPublico("Não foi possível ler a assinatura. Desenhe novamente.", 422);
+  }
+}
+
+// ------------------------------------------------------------------ PDF
+
+/**
+ * Um PDF pequeno pode conter blocos que, descompactados, ocupam gigabytes e derrubam o servidor. O leitor de PDF
+ * descompacta os blocos de estrutura (ObjStm e XRef) ao abrir, então eles são medidos antes, com teto.
+ */
+export function medirEstrutura(bytes: Buffer, teto = 60 * 1024 * 1024) {
+  const texto = bytes.toString("latin1");
+  let total = 0;
+  let anterior = 0;
+  for (const m of texto.matchAll(/(?<!end)stream(\r\n|\n|\r)/g)) {
+    const trecho = texto.slice(anterior, m.index).replace(/#([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+    anterior = m.index + m[0].length;
+    if (!/\/(ObjStm|XRef)(?![A-Za-z0-9])/.test(trecho)) continue;
+    // O dicionário fica no fim do trecho; antes dele podem existir dados do bloco anterior.
+    const dic = trecho.slice(Math.max(0, trecho.lastIndexOf("endstream")));
+    const filtros = dic.match(/\/[A-Za-z0-9]+Decode\b/g) ?? [];
+    if (!filtros.length && !/\/Filter/.test(dic)) { total += bytes.length; }
+    else {
+      if (filtros.length !== 1 || filtros[0] !== "/FlateDecode") throw new ErroPublico(`A estrutura deste PDF não é aceita por segurança. ${COMO_RESOLVER}`, 422);
+      try {
+        total += inflateSync(bytes.subarray(anterior), { maxOutputLength: teto, finishFlush: constants.Z_SYNC_FLUSH }).length;
+      } catch {
+        throw new ErroPublico(`Este PDF está danificado ou foi montado de forma suspeita. ${COMO_RESOLVER}`, 422);
+      }
+    }
+    if (total > teto + bytes.length * 4) throw new ErroPublico("Este PDF foi montado de forma suspeita e não pode ser aberto com segurança.", 422);
+  }
+}
+
+/** Percorre todos os objetos do arquivo, inclusive os que nenhum leitor mostraria. */
+function* dicionarios(doc: PDFDocument): Generator<{ dic: PDFDict; fluxo: boolean }> {
+  for (const [, raiz] of doc.context.enumerateIndirectObjects()) {
+    const pilha: PDFObject[] = [raiz];
+    while (pilha.length) {
+      const o = pilha.pop()!;
+      const dic = o instanceof PDFStream ? o.dict : o instanceof PDFDict ? o : null;
+      if (dic) {
+        yield { dic, fluxo: o instanceof PDFStream };
+        for (const [, v] of dic.entries()) pilha.push(v);
+      } else if (o instanceof PDFArray) for (const v of o.asArray()) pilha.push(v);
+    }
+  }
+}
+
+const nome = (dic: PDFDict, chave: string) => {
+  const v = dic.context.lookup(dic.get(n(chave)));
+  return v instanceof PDFName ? v.decodeText() : null;
+};
+
+function procurarAmeacas(doc: PDFDocument) {
+  let assinado = false;
+  for (const { dic, fluxo } of dicionarios(doc)) {
+    const acao = nome(dic, "S");
+    const sub = nome(dic, "Subtype");
+    if (acao === "JavaScript" || (dic.has(n("JS")) && acao === "Rendition"))
+      throw new ErroPublico(`Arquivo recusado: este PDF contém um programa (JavaScript) embutido. ${COMO_RESOLVER}`, 422);
+    if (acao === "Launch")
+      throw new ErroPublico("Arquivo recusado: este PDF tenta abrir outros programas no computador.", 422);
+    if (dic.has(n("EF")) || nome(dic, "Type") === "EmbeddedFile")
+      throw new ErroPublico(`Arquivo recusado: este PDF carrega outros arquivos escondidos dentro dele. ${COMO_RESOLVER}`, 422);
+    if (["RichMedia", "3D", "Movie", "Screen", "Sound"].includes(sub ?? "") || (fluxo && sub === "PS"))
+      throw new ErroPublico(`Arquivo recusado: este PDF contém mídia ou código executável. ${COMO_RESOLVER}`, 422);
+    if (dic.has(n("ByteRange"))) assinado = true;
+  }
+  return { assinado };
+}
+
+function temCamadaOculta(doc: PDFDocument) {
+  const oc = doc.context.lookup(doc.catalog.get(n("OCProperties")));
+  if (!(oc instanceof PDFDict)) return false;
+  const d = doc.context.lookup(oc.get(n("D")));
+  if (!(d instanceof PDFDict)) return false;
+  const off = doc.context.lookup(d.get(n("OFF")));
+  return nome(d, "BaseState") === "OFF" || (off instanceof PDFArray && off.size() > 0);
+}
+
+const numeros = (doc: PDFDocument, o: PDFObject | undefined, qtd: number) => {
+  const a = doc.context.lookup(o);
+  if (!(a instanceof PDFArray) || a.size() !== qtd) return null;
+  const v = a.asArray().map((x) => doc.context.lookup(x));
+  return v.every((x) => x instanceof PDFNumber) ? v.map((x) => (x as PDFNumber).asNumber()) : null;
+};
+
+/** Desenha na página o que os campos e anotações mostram (formulário preenchido, carimbo), para poder removê-los. */
+function achatarAnotacoes(doc: PDFDocument, pagina: PDFPage) {
+  const lista = doc.context.lookup(pagina.node.get(n("Annots")));
+  if (!(lista instanceof PDFArray)) return;
+  for (const item of lista.asArray()) {
+    const a = doc.context.lookup(item);
+    if (!(a instanceof PDFDict) || ["Popup", "Link"].includes(nome(a, "Subtype") ?? "")) continue;
+    const f = doc.context.lookup(a.get(n("F")));
+    if (f instanceof PDFNumber && f.asNumber() & (2 | 32)) continue; // oculta
+    const ap = doc.context.lookup(a.get(n("AP")));
+    if (!(ap instanceof PDFDict)) continue;
+    let ref = ap.get(n("N"));
+    let aparencia = doc.context.lookup(ref);
+    if (aparencia instanceof PDFDict) {
+      const estado = nome(a, "AS");
+      ref = estado ? aparencia.get(n(estado)) : undefined;
+      aparencia = doc.context.lookup(ref);
+    }
+    if (!(aparencia instanceof PDFStream) || !(ref instanceof PDFRef)) continue;
+    const r = numeros(doc, a.get(n("Rect")), 4);
+    const b = numeros(doc, aparencia.dict.get(n("BBox")), 4);
+    if (!r || !b) continue;
+    const m = numeros(doc, aparencia.dict.get(n("Matrix")), 6) ?? [1, 0, 0, 1, 0, 0];
+    const xs: number[] = [], ys: number[] = [];
+    for (const [x, y] of [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]]) {
+      xs.push(m[0] * x + m[2] * y + m[4]);
+      ys.push(m[1] * x + m[3] * y + m[5]);
+    }
+    const [bx, by] = [Math.min(...xs), Math.min(...ys)];
+    const [bw, bh] = [Math.max(...xs) - bx, Math.max(...ys) - by];
+    if (!bw || !bh) continue;
+    const sx = Math.abs(r[2] - r[0]) / bw, sy = Math.abs(r[3] - r[1]) / bh;
+    aparencia.dict.set(n("Type"), n("XObject"));
+    aparencia.dict.set(n("Subtype"), n("Form"));
+    const chave = pagina.node.newXObject("Anot", ref);
+    pagina.pushOperators(
+      pushGraphicsState(),
+      concatTransformationMatrix(sx, 0, 0, sy, Math.min(r[0], r[2]) - bx * sx, Math.min(r[1], r[3]) - by * sy),
+      drawObject(chave),
+      popGraphicsState(),
+    );
+  }
+}
+
+const CHAVES_DA_PAGINA = new Set(["Type", "Parent", "MediaBox", "CropBox", "Rotate", "Resources", "Contents", "UserUnit", "Group"]);
+const CHAVES_EXTERNAS = ["F", "FFilter", "FDecodeParms", "Metadata", "PieceInfo", "Ref", "OPI", "AF"];
+
+async function reconstruirPdf(bytes: Buffer): Promise<Resultado> {
+  medirEstrutura(bytes);
+  try {
+    const origem = await PDFDocument.load(bytes, { updateMetadata: false });
+    const total = origem.getPageCount();
+    if (!total) throw new Error("sem páginas");
+    if (total > LIMITES.paginas) throw new ErroPublico(`O documento tem ${total} páginas. O limite é de ${LIMITES.paginas}.`, 422);
+    const { assinado } = procurarAmeacas(origem);
+    if (temCamadaOculta(origem)) throw new ErroPublico(`Este PDF tem camadas ocultas, que poderiam mudar o conteúdo depois da assinatura. ${COMO_RESOLVER}`, 422);
+
+    const avisos: string[] = [];
+    if (assinado) avisos.push("Este documento já tem uma assinatura com certificado digital. Ela continua visível na página, mas deixa de ser verificável no arquivo novo.");
+    if (origem.context.lookup(origem.catalog.get(n("AcroForm"))) instanceof PDFDict) {
+      try {
+        origem.getForm().updateFieldAppearances();
+      } catch {
+        avisos.push("Alguns campos de formulário podem não aparecer. Confira a prévia antes de pagar.");
+      }
+    }
+    for (const p of origem.getPages()) {
+      achatarAnotacoes(origem, p);
+      for (const [k] of p.node.entries()) if (!CHAVES_DA_PAGINA.has(k.decodeText())) p.node.delete(k);
+    }
+
+    const novo = await PDFDocument.create();
+    for (const p of await novo.copyPages(origem, origem.getPageIndices())) novo.addPage(p);
+    for (const { dic, fluxo } of dicionarios(novo)) if (fluxo) for (const k of CHAVES_EXTERNAS) dic.delete(n(k));
+    procurarAmeacas(novo);
+    const pdf = await novo.save();
+    if (pdf.length > LIMITES.arquivoBytes * 2) throw new ErroPublico("O documento ficou grande demais para ser processado.", 422);
+    return { pdf, paginas: total, avisos };
+  } catch (e) {
+    if (e instanceof ErroPublico) throw e;
+    if (e instanceof EncryptedPDFError) throw new ErroPublico(`Este PDF está protegido por senha. ${COMO_RESOLVER}`, 422);
+    throw new ErroPublico(`Não foi possível ler este PDF. Ele pode estar danificado. ${COMO_RESOLVER}`, 422);
+  }
+}
+
+/** Aplica a assinatura. x, y e largura são frações (0 a 1) da página como ela aparece na tela, a partir do canto superior esquerdo. */
+export async function aplicarAssinatura(base: Uint8Array, png: Uint8Array, posicoes: Posicao[]) {
+  const doc = await PDFDocument.load(base, { updateMetadata: false });
+  const imagem = await doc.embedPng(png);
+  const paginas = doc.getPages();
+  for (const p of posicoes) {
+    const pagina = paginas[p.pagina];
+    if (!pagina) throw new ErroPublico("Posição fora do documento.");
+    const giro = ((pagina.getRotation().angle % 360) + 360) % 360;
+    const media = pagina.getMediaBox(), corte = pagina.getCropBox();
+    const x0 = Math.max(media.x, corte.x), y0 = Math.max(media.y, corte.y);
+    const w = Math.min(media.x + media.width, corte.x + corte.width) - x0;
+    const h = Math.min(media.y + media.height, corte.y + corte.height) - y0;
+    const [telaL, telaA] = giro % 180 ? [h, w] : [w, h];
+    const larg = p.largura * telaL;
+    const alt = (larg * imagem.height) / imagem.width;
+    const u = p.x, v = p.y + alt / telaA; // canto inferior esquerdo, na tela
+    const [x, y] =
+      giro === 90 ? [x0 + v * w, y0 + u * h]
+      : giro === 180 ? [x0 + (1 - u) * w, y0 + v * h]
+      : giro === 270 ? [x0 + (1 - v) * w, y0 + (1 - u) * h]
+      : [x0 + u * w, y0 + (1 - v) * h];
+    pagina.drawImage(imagem, { x, y, width: larg, height: alt, rotate: degrees(giro) });
+  }
+  return doc.save();
+}

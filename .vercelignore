@@ -1,0 +1,10 @@
+# Nunca enviar para a Vercel: segredos, banco local e artefatos de build.
+# Com "/" na frente vale só para a raiz (sem ela, "dados" excluiria também src/modules/ponto-certo/dados).
+.env
+.env.*
+/dados
+/.vercel
+/.next
+/node_modules
+*.db
+/public/pdfjs

@@ -1,0 +1,46 @@
+{
+  "name": "assinar-documentos",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "preparar": "node scripts/copiar-pdfjs.mjs && node scripts/migrar.mjs",
+    "dev": "npm run preparar && next dev",
+    "build": "npm run preparar && next build",
+    "start": "next start",
+    "lint": "eslint",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "node --conditions=react-server --import tsx --test testes/inspecao.test.ts testes/convite.test.ts testes/avisos.test.ts",
+    "db:gerar": "drizzle-kit generate",
+    "db:migrar": "node scripts/migrar.mjs"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.12"
+    }
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "docx-preview": "^0.4.1",
+    "drizzle-orm": "^0.45.4",
+    "html2canvas-pro": "^2.7.0",
+    "next": "^16.5.1",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "server-only": "^0.0.1",
+    "sharp": "^0.35.6",
+    "uqr": "^0.1.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "drizzle-kit": "^0.31.11",
+    "eslint": "^10.17.0",
+    "eslint-config-next": "^16.5.1",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,24 @@
+import { z } from "zod";
+import { abrirPronto, estadoDe } from "@/lib/servidor/documentos";
+import { ErroPublico, lerJson, limitar, responder, rota } from "@/lib/servidor/http";
+import { conferirPagamentos, criarPagamento, simularPagamento } from "@/lib/servidor/pagamento";
+
+const Entrada = z.union([
+  z.object({ email: z.string().trim().toLowerCase().max(160).pipe(z.email()) }),
+  z.object({ simular: z.literal(true) }),
+]);
+
+export const POST = rota<{ id: string }>(async (req, { id }) => {
+  await limitar(req, "pagar", 20, 2000);
+  const { doc } = await abrirPronto(id);
+  if (!doc.temAssinatura) throw new ErroPublico("Desenhe a assinatura antes de pagar.", 409);
+  const r = Entrada.safeParse(await lerJson(req));
+  if (!r.success) throw new ErroPublico("Digite um e-mail válido.");
+  if ("simular" in r.data) await simularPagamento(id);
+  else {
+    // Um Pix anterior pode ter sido pago neste meio-tempo: confere antes de cobrar de novo.
+    await conferirPagamentos(id);
+    await criarPagamento(id, r.data.email);
+  }
+  return responder(await estadoDe(id));
+});
