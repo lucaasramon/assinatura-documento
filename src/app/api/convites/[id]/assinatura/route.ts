@@ -4,7 +4,8 @@ import { limitar, responder, rota } from "@/lib/servidor/http";
 
 export const PUT = rota<{ id: string }>(async (req, { id }) => {
   await limitar(req, "desenhar", 120);
-  const { acesso } = await abrirConvite(id, req.headers.get("x-convite"));
-  await assinarPorConvite(acesso, await lerAssinatura(req));
+  const { acesso, cid } = await abrirConvite(id, req.headers.get("x-convite"));
+  const { nome, png } = await lerAssinatura(req);
+  await assinarPorConvite(acesso, cid, png, nome);
   return responder({ ok: true });
 });

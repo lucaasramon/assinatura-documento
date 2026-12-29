@@ -10,6 +10,8 @@ npm run dev                  # http://localhost:3000
 npm test                     # inspeção de arquivos (maliciosos, girados, danificados)
 ```
 
+A CI (`.github/workflows/ci.yml`) roda tipos, lint, testes e build a cada push na `main` e em pull requests, sem segredos reais.
+
 Next.js 16, React 19, Drizzle + libSQL (SQLite local, Turso em produção), pdf-lib, sharp, pdf.js.
 
 ## Segurança dos arquivos
@@ -25,9 +27,14 @@ Não há antivírus por assinaturas: a proteção é recusar conteúdo ativo e r
 
 ## Assinar em outro aparelho
 
-Na etapa da assinatura, "Gerar QR code e link" cria `/convite/<id>#<código>`. Quem abre lê o documento e envia uma assinatura, uma
-única vez; pagar, posicionar e baixar continuam só com quem enviou. O código fica depois do `#` (não chega aos registros do servidor)
+Na etapa da assinatura, "Gerar QR code e link" cria `/convite/<id>#<código>`. Cada pessoa recebe um link próprio, de uso
+único: lê o documento, digita o nome e assina. Também dá para várias pessoas assinarem no mesmo aparelho. O total por documento é
+`LIMITES.assinantes`. Pagar, posicionar e baixar continuam só com quem enviou. O código fica depois do `#` (não chega aos registros do servidor)
 e é diferente do código do cookie (`src/lib/servidor/convite.ts`).
+
+O PDF final pode ter a página "Registro de assinaturas" (opcional, marcada por padrão): nome, data e hora de Brasília, se a pessoa
+assinou por link ou no navegador de quem enviou, e o SHA-256 do documento sem assinatura. O nome é informado por quem assina; a
+identidade não é verificada. Nomes e assinaturas ficam cifrados e são apagados com o documento.
 
 Em desenvolvimento, o QR code usa o IP do computador na rede local: o celular precisa estar no mesmo Wi-Fi e o firewall do Windows
 precisa permitir o Node.js.

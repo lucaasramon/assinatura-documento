@@ -25,8 +25,12 @@ export default function Pagina() {
         <p>A <a href="https://www.planalto.gov.br/ccivil_03/mpv/antigas_2001/2200-2.htm" rel="noopener">Medida Provisória 2.200-2/2001</a>, no artigo 10, § 2º, admite outros meios de comprovar autoria e integridade de documentos eletrônicos, desde que aceitos pelas partes. Por isso, em contratos do dia a dia, o importante é que os dois lados concordem com a forma de assinar.</p>
         <h2>Quando não usar uma assinatura simples</h2>
         <ul><li>Escrituras e transferência de imóveis.</li><li>Documentos que pedem firma reconhecida em cartório.</li><li>Atos em que a lei ou o órgão público exige assinatura avançada ou qualificada.</li><li>Acordos de valor alto ou com risco de disputa, em que uma prova mais forte de autoria compensa.</li></ul>
+        <h2>O que o registro de assinaturas mostra</h2>
+        <p>O PDF assinado aqui pode ter no final uma página chamada Registro de assinaturas. Ela ajuda a demonstrar:</p>
+        <ul><li>O nome que cada pessoa informou ao assinar.</li><li>A data e a hora de cada assinatura, no horário de Brasília.</li><li>Se a pessoa assinou por link ou no navegador de quem enviou.</li><li>O código (SHA-256) do documento sem assinatura. Qualquer mudança nesse arquivo gera um código diferente.</li></ul>
+        <p>O registro não prova a identidade de quem assinou: o nome é digitado pela própria pessoa e nós não o verificamos. Ele também não é um certificado digital, não impede que o PDF seja alterado depois e não muda o tipo da assinatura, que continua sendo simples.</p>
         <h2>Como reforçar a prova</h2>
-        <ul><li>Inclua no contrato uma cláusula em que as partes aceitam a assinatura eletrônica.</li><li>Envie o documento assinado pelo e-mail ou telefone que a outra parte já conhece.</li><li>Guarde as mensagens em que o documento foi enviado e aceito.</li></ul>
+        <ul><li>Mantenha a página de registro no PDF.</li><li>Mande o link de assinatura diretamente para a pessoa e confirme com ela que foi ela quem assinou.</li><li>Inclua no contrato uma cláusula em que as partes aceitam a assinatura eletrônica.</li><li>Envie o documento assinado pelo e-mail ou telefone que a outra parte já conhece.</li><li>Guarde as mensagens em que o documento foi enviado e aceito.</li></ul>
         <p className="aviso">Este texto é informativo e não substitui a orientação de um advogado. Antes de assinar, confirme com quem vai receber o documento se a assinatura eletrônica simples é aceita.</p>
         <p><Link className="botao" href="/#enviar">Assinar um documento</Link></p>
       </article>

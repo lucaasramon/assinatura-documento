@@ -44,8 +44,6 @@ next-env.d.ts
 # banco local
 /dados
 
-.vercel
-.env*
 
 # leitor de PDF copiado de node_modules no build
 /public/pdfjs

@@ -1,18 +1,21 @@
 "use client";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { chamar, ErroApi } from "@/lib/cliente/api";
+import { msg } from "@/lib/cliente/texto";
 import { Paginas } from "./Paginas";
-import { Quadro } from "./Quadro";
+import { QuadroComNome } from "./QuadroComNome";
 
 const observarHash = (f: () => void) => { window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); };
-const msg = (e: unknown) => (e instanceof Error ? e.message : "Algo deu errado. Tente de novo.");
 
-/** Tela de quem abriu o link ou leu o QR code: lê o documento e desenha a assinatura. Não vê pagamento nem baixa o arquivo. */
+/** `para` é o nome que quem enviou deu a esta pessoa, ou "". */
+interface Convidada { nome: string; expiraEm: number; para: string }
+
+/** Tela de quem abriu o link ou leu o QR code: lê o documento, escreve o nome e desenha a assinatura. Não vê pagamento nem baixa o arquivo. */
 export function Convidado({ id }: { id: string }) {
   const api = `/api/convites/${id}`;
   // O código vem depois do "#": essa parte do endereço não é enviada ao servidor nem aparece em registros de acesso.
   const codigo = useSyncExternalStore(observarHash, () => window.location.hash.slice(1), () => null);
-  const [doc, setDoc] = useState<{ nome: string; expiraEm: number } | null>(null);
+  const [doc, setDoc] = useState<Convidada | null>(null);
   const [falha, setFalha] = useState<{ texto: string; definitiva: boolean } | null>(null);
   const [tentativa, setTentativa] = useState(0);
   const [erro, setErro] = useState("");
@@ -24,7 +27,7 @@ export function Convidado({ id }: { id: string }) {
     let vivo = true;
     (async () => {
       try {
-        const r = await chamar<{ nome: string; expiraEm: number }>(api, { headers: { "X-Convite": encodeURIComponent(codigo) } });
+        const r = await chamar<Convidada>(api, { headers: { "X-Convite": encodeURIComponent(codigo) } });
         if (!vivo) return;
         setDoc(r);
         setFalha(null);
@@ -35,11 +38,11 @@ export function Convidado({ id }: { id: string }) {
     return () => { vivo = false; };
   }, [api, codigo, tentativa]);
 
-  async function enviar(png: Blob) {
+  async function enviar(png: Blob, nome: string) {
     setOcupado(true);
     setErro("");
     try {
-      await chamar(`${api}/assinatura`, { method: "PUT", headers: { "Content-Type": "image/png", "X-Convite": codigo! }, body: png });
+      await chamar(`${api}/assinatura`, { method: "PUT", headers: { "Content-Type": "image/png", "X-Convite": codigo!, "X-Nome": encodeURIComponent(nome) }, body: png });
       setEnviada(true);
       window.scrollTo(0, 0);
     } catch (e) {
@@ -62,10 +65,10 @@ export function Convidado({ id }: { id: string }) {
     <div className="trabalho">
       <aside className="painel">
         <h1>Faça sua assinatura</h1>
-        <p>Leia o <a href={`#${codigo}`} onClick={(e) => { e.preventDefault(); document.querySelector("#documento")?.scrollIntoView(); }}>documento</a> antes de assinar. Depois desenhe com o dedo ou com o mouse. A assinatura só pode ser enviada uma vez.</p>
-        <Quadro aoConfirmar={enviar} ocupado={ocupado} textoBotao="Enviar assinatura" />
+        <p>Leia o <a href={`#${codigo}`} onClick={(e) => { e.preventDefault(); document.querySelector("#documento")?.scrollIntoView(); }}>documento</a> antes de assinar. Depois escreva seu nome e desenhe com o dedo ou com o mouse. A assinatura só pode ser enviada uma vez.</p>
+        <QuadroComNome key={doc.para} inicial={doc.para} aoConfirmar={enviar} ocupado={ocupado} textoBotao="Enviar assinatura" />
         {erro && <p role="alert" className="erro">{erro}</p>}
-        <p className="nota">Sua assinatura será aplicada neste documento por quem enviou o link.</p>
+        <p className="nota">Sua assinatura será aplicada neste documento por quem enviou o link. Seu nome e a data e hora também podem aparecer nele.</p>
       </aside>
       <section id="documento" aria-label="Documento">
         <p className="nome-arquivo">{doc.nome}</p>

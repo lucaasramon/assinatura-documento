@@ -6,8 +6,9 @@ import {
 } from "pdf-lib";
 import sharp, { type OutputInfo } from "sharp";
 import { LIMITES } from "@/lib/site";
-import type { Posicao } from "@/lib/tipos";
+import type { Assinante, Posicao } from "@/lib/tipos";
 import { ErroPublico } from "./erro";
+import { acrescentarRegistro, type NoRegistro } from "./registro";
 
 /**
  * Inspeção e reconstrução. O arquivo recebido NUNCA é guardado como veio nem devolvido a ninguém:
@@ -250,14 +251,27 @@ async function reconstruirPdf(bytes: Buffer): Promise<Resultado> {
   }
 }
 
-/** Aplica a assinatura. x, y e largura são frações (0 a 1) da página como ela aparece na tela, a partir do canto superior esquerdo. */
-export async function aplicarAssinatura(base: Uint8Array, png: Uint8Array, posicoes: Posicao[]) {
+/**
+ * Aplica as assinaturas (`imagens`: id -> PNG). x, y e largura são frações (0 a 1) da página como ela aparece na tela,
+ * a partir do canto superior esquerdo. Com `registro`, acrescenta no fim a página com quem assinou.
+ */
+export async function aplicarAssinatura(
+  base: Uint8Array, imagens: Map<string, Uint8Array>, posicoes: Posicao[], registro?: { nome: string; assinantes: Assinante[] },
+) {
   const doc = await PDFDocument.load(base, { updateMetadata: false });
-  const imagem = await doc.embedPng(png);
+  const usadas = new Map<string, Omit<NoRegistro, "pessoa">>();
+  for (const { assinatura } of posicoes) {
+    if (usadas.has(assinatura)) continue;
+    const png = imagens.get(assinatura);
+    if (!png) throw new ErroPublico("Uma das assinaturas colocadas no documento não existe mais. Atualize a página e confira.");
+    usadas.set(assinatura, { imagem: await doc.embedPng(png), paginas: new Set() });
+  }
   const paginas = doc.getPages();
   for (const p of posicoes) {
     const pagina = paginas[p.pagina];
     if (!pagina) throw new ErroPublico("Posição fora do documento.");
+    const { imagem, paginas: ondeAparece } = usadas.get(p.assinatura)!;
+    ondeAparece.add(p.pagina);
     const giro = ((pagina.getRotation().angle % 360) + 360) % 360;
     const media = pagina.getMediaBox(), corte = pagina.getCropBox();
     const x0 = Math.max(media.x, corte.x), y0 = Math.max(media.y, corte.y);
@@ -273,6 +287,10 @@ export async function aplicarAssinatura(base: Uint8Array, png: Uint8Array, posic
       : giro === 270 ? [x0 + (1 - v) * w, y0 + (1 - u) * h]
       : [x0 + u * w, y0 + (1 - v) * h];
     pagina.drawImage(imagem, { x, y, width: larg, height: alt, rotate: degrees(giro) });
+  }
+  if (registro) {
+    const itens = registro.assinantes.flatMap((pessoa) => (usadas.has(pessoa.id) ? [{ pessoa, ...usadas.get(pessoa.id)! }] : []));
+    await acrescentarRegistro(doc, base, registro.nome, itens);
   }
   return doc.save();
 }

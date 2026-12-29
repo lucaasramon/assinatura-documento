@@ -1,26 +1,35 @@
 "use client";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { juntar } from "@/lib/cliente/texto";
 import type { Posicao } from "@/lib/tipos";
 import { LIMITES } from "@/lib/site";
 import { Paginas, type Medida } from "./Paginas";
 
+export interface Assinatura { id: string; nome: string; imagem: string; /** largura ÷ altura da imagem */ proporcao: number }
 export interface Marca extends Posicao { chave: number }
 const limitar = (v: number, min: number, max: number) => Math.min(Math.max(v, min), Math.max(min, max));
 
 interface Props {
   url: string;
-  assinatura: string;
-  /** largura ÷ altura da imagem da assinatura */
-  proporcao: number;
+  /** Ao menos uma. */
+  assinaturas: Assinatura[];
   marcas: Marca[];
   setMarcas: (f: (m: Marca[]) => Marca[]) => void;
+  /** Incluir no fim do arquivo a página com nome, data e hora de cada assinatura. */
+  registro: boolean;
+  setRegistro: (v: boolean) => void;
   ocupado: boolean;
   erro: string;
   aoAssinar: () => void;
-  aoRefazer: () => void;
+  aoVerAssinaturas: () => void;
 }
 
-export function Posicionar({ url, assinatura, proporcao, marcas, setMarcas, ocupado, erro, aoAssinar, aoRefazer }: Props) {
+export function Posicionar({ url, assinaturas, marcas, setMarcas, registro, setRegistro, ocupado, erro, aoAssinar, aoVerAssinaturas }: Props) {
+  const semLugar = assinaturas.filter((a) => !marcas.some((m) => m.assinatura === a.id));
+  const [idAtiva, setIdAtiva] = useState((semLugar[0] ?? assinaturas[0]).id);
+  const ativa = assinaturas.find((a) => a.id === idAtiva) ?? assinaturas[0];
+  const minhas = marcas.filter((m) => m.assinatura === ativa.id);
+  const varias = assinaturas.length > 1;
   const [medidas, setMedidas] = useState<Medida[]>([]);
   const [sel, setSel] = useState<number | null>(null);
   const [adicionando, setAdicionando] = useState(false);
@@ -28,31 +37,41 @@ export function Posicionar({ url, assinatura, proporcao, marcas, setMarcas, ocup
   const arrasto = useRef<{ x: number; y: number; m: Marca; tamanho: boolean; l: number; a: number } | null>(null);
 
   /** Altura da assinatura como fração da altura da página. */
-  const alturaDe = (pagina: number, largura: number) => {
+  const proporcaoDe = (id: string) => assinaturas.find((a) => a.id === id)?.proporcao ?? 3;
+  const alturaDe = ({ assinatura, pagina }: Pick<Marca, "assinatura" | "pagina">, largura: number) => {
     const m = medidas[pagina];
-    return m ? (largura * m.largura) / proporcao / m.altura : 0;
+    return m ? (largura * m.largura) / proporcaoDe(assinatura) / m.altura : 0;
   };
   const ajustar = (m: Marca): Marca => {
-    const maxima = Math.min(0.9, medidas[m.pagina] ? 0.9 / alturaDe(m.pagina, 1) : 0.9);
+    const maxima = Math.min(0.9, medidas[m.pagina] ? 0.9 / alturaDe(m, 1) : 0.9);
     const largura = limitar(m.largura, 0.06, maxima);
-    return { ...m, largura, x: limitar(m.x, 0, 1 - largura), y: limitar(m.y, 0, 1 - alturaDe(m.pagina, largura)) };
+    return { ...m, largura, x: limitar(m.x, 0, 1 - largura), y: limitar(m.y, 0, 1 - alturaDe(m, largura)) };
   };
   const trocar = (chave: number, f: (m: Marca) => Marca) => setMarcas((l) => l.map((m) => (m.chave === chave ? ajustar(f(m)) : m)));
-  const atual = marcas.find((m) => m.chave === sel) ?? (marcas.length === 1 ? marcas[0] : undefined);
+  const atual = minhas.find((m) => m.chave === sel) ?? (minhas.length === 1 ? minhas[0] : undefined);
+  const escolher = (id: string) => { setIdAtiva(id); setSel(null); setAdicionando(false); };
+  const selecionar = (m: Marca) => {
+    if (m.assinatura !== ativa.id) escolher(m.assinatura);
+    setSel(m.chave);
+  };
 
   function tocar(e: React.MouseEvent<HTMLDivElement>, pagina: number) {
     const b = e.currentTarget.getBoundingClientRect();
     const px = (e.clientX - b.left) / b.width, py = (e.clientY - b.top) / b.height;
-    const por = (m: Marca) => ajustar({ ...m, pagina, x: px - m.largura / 2, y: py - alturaDe(pagina, m.largura) / 2 });
+    const por = (m: Marca) => ajustar({ ...m, pagina, x: px - m.largura / 2, y: py - alturaDe({ ...m, pagina }, m.largura) / 2 });
     if (atual && !adicionando) {
       setMarcas((l) => l.map((m) => (m.chave === atual.chave ? por(m) : m)));
       setSel(atual.chave);
     } else if (marcas.length < LIMITES.posicoes) {
       const chave = ++seq.current;
-      const largura = atual?.largura ?? (proporcao > 1.4 ? 0.28 : 0.16);
-      setMarcas((l) => [...l, por({ chave, pagina, x: 0, y: 0, largura })]);
+      const largura = atual?.largura ?? (ativa.proporcao > 1.4 ? 0.28 : 0.16);
+      setMarcas((l) => [...l, por({ chave, assinatura: ativa.id, pagina, x: 0, y: 0, largura })]);
       setSel(chave);
       setAdicionando(false);
+      // Colocou a primeira desta pessoa: passa para a próxima que ainda não tem lugar.
+      const i = assinaturas.indexOf(ativa);
+      const proxima = [...assinaturas.slice(i + 1), ...assinaturas.slice(0, i)].find((a) => semLugar.includes(a));
+      if (!minhas.length && proxima) escolher(proxima.id);
     }
   }
 
@@ -62,7 +81,7 @@ export function Posicionar({ url, assinatura, proporcao, marcas, setMarcas, ocup
     const folha = e.currentTarget.closest(".folha-toque")!.getBoundingClientRect();
     e.currentTarget.setPointerCapture(e.pointerId);
     arrasto.current = { x: e.clientX, y: e.clientY, m, tamanho, l: folha.width, a: folha.height };
-    setSel(m.chave);
+    selecionar(m);
   }
   function arrastar(e: PointerEvent) {
     const a = arrasto.current;
@@ -85,24 +104,44 @@ export function Posicionar({ url, assinatura, proporcao, marcas, setMarcas, ocup
     else if (acoes[e.key]) { e.preventDefault(); trocar(m.chave, acoes[e.key]); }
   }
   const remover = (chave: number) => { setMarcas((l) => l.filter((m) => m.chave !== chave)); setSel(null); };
-  const repetir = () => atual && setMarcas((l) => [
-    ...l,
-    ...medidas.map((_, pagina) => pagina).filter((p) => !l.some((m) => m.pagina === p)).map((pagina) => ajustar({ ...atual, pagina, chave: ++seq.current })),
-  ]);
-  const faltamPaginas = medidas.length > 1 && medidas.some((_, p) => !marcas.some((m) => m.pagina === p));
+  const livres = medidas.map((_, pagina) => pagina).filter((p) => !minhas.some((m) => m.pagina === p));
+  const cheio = marcas.length >= LIMITES.posicoes;
+  function repetir() {
+    if (!atual) return;
+    const novas = livres.slice(0, LIMITES.posicoes - marcas.length).map((pagina) => ajustar({ ...atual, pagina, chave: ++seq.current }));
+    setMarcas((l) => [...l, ...novas]);
+  }
+  const deQuem = varias ? ` de ${ativa.nome}` : "";
 
   return (
     <div className="trabalho">
       <aside className="painel">
         <h1>Escolha onde assinar</h1>
-        <p>{adicionando ? "Clique no lugar da nova assinatura." : marcas.length ? "Arraste a assinatura para ajustar. Puxe o canto para mudar o tamanho." : "Clique ou toque no documento, no lugar onde a assinatura deve ficar."}</p>
+        <p>{adicionando ? `Clique no lugar da nova assinatura${deQuem}.` : minhas.length ? `Arraste a assinatura${deQuem} para ajustar. Puxe o canto para mudar o tamanho.` : `Clique ou toque no documento, no lugar onde a assinatura${deQuem} deve ficar.`}</p>
+        {varias && <fieldset className="escolha">
+          <legend>Qual assinatura colocar</legend>
+          {assinaturas.map((a) => {
+            const n = marcas.filter((m) => m.assinatura === a.id).length;
+            return (
+              <label key={a.id} className="assinante">
+                <input type="radio" name="assinatura" checked={a.id === ativa.id} onChange={() => escolher(a.id)} />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img className="miniatura" src={a.imagem} alt="" />
+                <span><strong>{a.nome}</strong><span className="nota">{n ? `Em ${n} ${n > 1 ? "lugares" : "lugar"}` : "Sem posição"}</span></span>
+              </label>
+            );
+          })}
+        </fieldset>}
         <div className="painel-acoes">
-          {marcas.length > 0 && <button type="button" className="botao botao-claro" aria-pressed={adicionando} onClick={() => setAdicionando((v) => !v)}>{adicionando ? "Cancelar" : "Assinar em outro lugar"}</button>}
-          {atual && faltamPaginas && <button type="button" className="botao botao-claro" onClick={repetir}>Repetir em todas as páginas</button>}
-          <button type="button" className="botao-texto" onClick={aoRefazer}>Desenhar outra assinatura</button>
+          {minhas.length > 0 && (adicionando || !cheio) && <button type="button" className="botao botao-claro" aria-pressed={adicionando} onClick={() => setAdicionando((v) => !v)}>{adicionando ? "Cancelar" : "Assinar em outro lugar"}</button>}
+          {atual && livres.length > 0 && !cheio && <button type="button" className="botao botao-claro" onClick={repetir}>Repetir em todas as páginas</button>}
+          <button type="button" className="botao-texto" onClick={aoVerAssinaturas}>Acrescentar ou mudar assinaturas</button>
         </div>
+        {cheio && <p className="nota">O documento chegou ao limite de {LIMITES.posicoes} lugares assinados.</p>}
+        <label className="caixa"><input type="checkbox" checked={registro} onChange={(e) => setRegistro(e.target.checked)} /><span>Incluir página com o registro das assinaturas<span className="nota">Nome, data e hora de cada pessoa, no fim do arquivo.</span></span></label>
         {erro && <p role="alert" className="erro">{erro}</p>}
         <div className="painel-fixo">
+          {varias && <p role="status" className="situacao">Assinatura escolhida: <strong>{ativa.nome}</strong>.{marcas.length > 0 && semLugar.length > 0 && <> Sem posição no documento: <strong>{semLugar.length > 2 ? `${semLugar.length} pessoas` : juntar(semLugar.map((a) => a.nome))}</strong>.</>}</p>}
           <button type="button" className="botao botao-largo" disabled={!marcas.length || ocupado} onClick={aoAssinar}>
             {ocupado ? "Assinando…" : marcas.length > 1 ? `Assinar em ${marcas.length} lugares` : "Assinar documento"}
           </button>
@@ -110,18 +149,21 @@ export function Posicionar({ url, assinatura, proporcao, marcas, setMarcas, ocup
       </aside>
       <Paginas url={url} aoMedir={setMedidas} camada={(pagina) => (
         <div className="folha-toque" onClick={(e) => tocar(e, pagina)}>
-          {marcas.filter((m) => m.pagina === pagina).map((m) => (
+          {marcas.filter((m) => m.pagina === pagina).map((m) => {
+            const dona = assinaturas.find((a) => a.id === m.assinatura);
+            return dona && (
             <div key={m.chave} className={`marca${atual?.chave === m.chave ? " marca-atual" : ""}`} tabIndex={0} role="group"
-              aria-label={`Assinatura na página ${pagina + 1}. Setas movem, mais e menos mudam o tamanho, Delete remove.`}
-              style={{ left: `${m.x * 100}%`, top: `${m.y * 100}%`, width: `${m.largura * 100}%`, aspectRatio: proporcao }}
-              onClick={(e) => e.stopPropagation()} onFocus={() => setSel(m.chave)} onKeyDown={(e) => tecla(e, m)}
+              aria-label={`Assinatura de ${dona.nome} na página ${pagina + 1}. Setas movem, mais e menos mudam o tamanho, Delete remove.`}
+              style={{ left: `${m.x * 100}%`, top: `${m.y * 100}%`, width: `${m.largura * 100}%`, aspectRatio: dona.proporcao }}
+              onClick={(e) => e.stopPropagation()} onFocus={() => selecionar(m)} onKeyDown={(e) => tecla(e, m)}
               onPointerDown={(e) => pegar(e, m, false)} onPointerMove={arrastar} onPointerUp={soltar} onPointerCancel={soltar}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={assinatura} alt="" draggable={false} />
+              <img src={dona.imagem} alt="" draggable={false} />
               <button type="button" className="marca-remover" aria-label="Remover assinatura" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); remover(m.chave); }}>×</button>
               <span className="marca-canto" onPointerDown={(e) => pegar(e, m, true)} onPointerMove={arrastar} onPointerUp={soltar} onPointerCancel={soltar} />
             </div>
-          ))}
+            );
+          })}
         </div>
       )} />
     </div>

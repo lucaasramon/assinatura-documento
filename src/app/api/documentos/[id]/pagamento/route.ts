@@ -11,7 +11,7 @@ const Entrada = z.union([
 export const POST = rota<{ id: string }>(async (req, { id }) => {
   await limitar(req, "pagar", 20, 2000);
   const { doc } = await abrirPronto(id);
-  if (!doc.temAssinatura) throw new ErroPublico("Desenhe a assinatura antes de pagar.", 409);
+  if (!doc.temAssinatura) throw new ErroPublico("O documento precisa de pelo menos uma assinatura antes do pagamento.", 409);
   const r = Entrada.safeParse(await lerJson(req));
   if (!r.success) throw new ErroPublico("Digite um e-mail válido.");
   if ("simular" in r.data) await simularPagamento(id);

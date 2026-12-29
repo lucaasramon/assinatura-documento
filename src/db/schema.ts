@@ -16,6 +16,7 @@ export const documentos = sqliteTable("documentos", {
   tamanho: integer("tamanho").notNull(),
   paginas: integer("paginas"),
   avisos: text("avisos", { mode: "json" }).$type<string[]>(),
+  /** true se há ao menos uma assinatura; quem assinou fica cifrado em `blocos`. */
   temAssinatura: integer("tem_assinatura", { mode: "boolean" }).notNull().default(false),
   /** Nome do conjunto de blocos do PDF assinado mais recente. */
   assinadoRef: text("assinado_ref"),

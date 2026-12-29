@@ -19,5 +19,8 @@ export const LIMITES = {
   assinaturaBytes: 400 * 1024,
   paginas: 60,
   posicoes: 200,
+  /** Assinaturas mais links em aberto, por documento. */
+  assinantes: 10,
+  nomeAssinante: 80,
   horasDisponivel: 24,
 };

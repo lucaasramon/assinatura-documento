@@ -4,6 +4,7 @@ import { and, eq, lt, ne } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { db, documentos, limites } from "@/db";
 import type { Estado } from "@/lib/tipos";
+import { lerPessoas } from "./assinantes";
 import { abrirAcesso, apagarArquivo, hash, iguais, lerArquivo } from "./cofre";
 import { ErroPublico } from "./http";
 import { conferirPagamentos } from "./pagamento";
@@ -58,18 +59,17 @@ export async function estadoDe(id: string): Promise<Estado> {
   // Relê depois de conferir o pagamento, que prorroga o prazo.
   const { doc } = await abrirPronto(id);
   const pago = pedidos.some((p) => p.status === "pago");
-  const convite = (await lerArquivo(acesso, "convite"))?.toString("utf8");
   const aberto = pago ? undefined : pedidos.find((p) => p.status === "pendente" && p.pix && p.pix.expiraEm > Date.now());
   return {
     id,
     nome: (await lerArquivo(acesso, "nome"))?.toString("utf8") ?? "documento",
     paginas: doc.paginas ?? 0,
     avisos: doc.avisos ?? [],
-    temAssinatura: doc.temAssinatura,
+    ...(await lerPessoas(acesso)),
+    ipRede: await ipRede(),
     pago,
     assinado: pago && !!doc.assinadoRef,
     expiraEm: doc.expiraEm.getTime(),
-    convite: convite ? { codigo: convite, ipRede: await ipRede() } : null,
     pagamento: aberto ? { modo: aberto.provedor as "pix" | "teste", ...aberto.pix! } : null,
   };
 }

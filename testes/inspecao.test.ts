@@ -112,7 +112,7 @@ test("posição da assinatura respeita páginas giradas e recortadas", async () 
     const p = d.addPage([600, 900]);
     p.setCropBox(10, 20, 500, 800);
     p.setRotation(degrees(giro));
-    const s = await aplicarAssinatura(await d.save(), png, [{ pagina: 0, x: 0.2, y: 0.1, largura: 0.1 }]);
+    const s = await aplicarAssinatura(await d.save(), new Map([["a", png]]), [{ assinatura: "a", pagina: 0, x: 0.2, y: 0.1, largura: 0.1 }]);
     const d2 = await PDFDocument.load(s);
     const cont = d2.getPage(0).node.Contents() as PDFArray;
     const txt = await textoDe(cont, d2);

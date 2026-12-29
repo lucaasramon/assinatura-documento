@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "node --conditions=react-server --import tsx --test testes/inspecao.test.ts testes/convite.test.ts testes/avisos.test.ts",
+    "test": "node --conditions=react-server --import tsx --test testes/inspecao.test.ts testes/registro.test.ts testes/convite.test.ts testes/avisos.test.ts",
     "db:gerar": "drizzle-kit generate",
     "db:migrar": "node scripts/migrar.mjs"
   },
