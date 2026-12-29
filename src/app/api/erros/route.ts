@@ -1,7 +1,7 @@
 import { userAgent } from "next/server";
 import { z } from "zod";
 import { avisarErro } from "@/lib/servidor/avisos";
-import { ErroPublico, lerJson, limitar, rota } from "@/lib/servidor/http";
+import { ErroPublico, lerJson, limitar, limitarGeral, rota } from "@/lib/servidor/http";
 
 const Entrada = z.object({
   mensagem: z.string().trim().min(1).max(500),
@@ -17,13 +17,15 @@ const vazio = () => new Response(null, { status: 204 });
 export const POST = rota(async (req) => {
   const ua = userAgent(req);
   if (ua.isBot) return vazio();
+  let r;
   try {
-    await limitar(req, "erros", 20, 1000);
+    await limitar(req, "erros", 20);
+    r = Entrada.safeParse(await lerJson(req, 8 * 1024));
+    if (r.success) await limitarGeral("erros", 1000);
   } catch (e) {
-    if (e instanceof ErroPublico) return vazio(); // um navegador em loop não enche o Slack
+    if (e instanceof ErroPublico && e.status === 429) return vazio(); // um navegador em loop não enche o Slack
     throw e;
   }
-  const r = Entrada.safeParse(await lerJson(req, 8 * 1024));
   if (!r.success) throw new ErroPublico("Dados inválidos.");
   const { mensagem, origem, caminho, tipo } = r.data;
   const aparelho = [ua.browser.name, ua.browser.version?.split(".")[0], ua.os.name, ua.device.type ?? "desktop"].filter(Boolean).join(" ");

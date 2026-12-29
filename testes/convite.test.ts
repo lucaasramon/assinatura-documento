@@ -185,7 +185,7 @@ test("rotas: assina o PDF com várias assinaturas e apagar uma delas descarta o 
     { corpo: { posicoes: ids.map((assinatura) => ({ assinatura, pagina: 0, x: 0.1, y: 0.1, largura: 0.2 })), registro } });
 
   const errada = await montar([assinaturas[0].id, alheia]);
-  assert.equal(errada.status, 400);
+  assert.equal(errada.status, 409);
   assert.match(errada.dados.erro, /não existe mais/);
   assert.equal((await montar([assinaturas[0].id], null)).status, 400);
   assert.deepEqual((await montar(assinaturas.map((a) => a.id))).dados, { ok: true });
@@ -202,7 +202,7 @@ test("rotas: assina o PDF com várias assinaturas e apagar uma delas descarta o 
   assert.deepEqual([depois.assinado, depois.assinaturas.map((a) => a.nome)], [false, ["Bia Lima"]]);
   assert.equal((await docDe(id)).assinadoRef, null);
   assert.equal((await conjuntos(id)).some((c) => c.startsWith("assinado-")), false);
-  assert.equal(await m.trocarAssinado(id, "assinado-x", [assinaturas[0].id]), false);
+  assert.equal(await m.trocarAssinado(id, "assinado-x", [assinaturas[0].id], null), false);
   await apagar(assinaturas[1].id);
   assert.equal((await docDe(id)).temAssinatura, false);
 

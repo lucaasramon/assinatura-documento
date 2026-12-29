@@ -39,7 +39,7 @@ test("registro mostra só quem aparece no documento, com horário de Brasília e
   const t = await textos(pdf);
   assert.equal(t.length, 6);
   for (const trecho of ["Registro de assinaturas", "Contrato de locação", "Ana Conceição", "27/12/2026 às 23:30:05 (horário de Brasília)", "No navegador de quem enviou",
-    "Aparece nas páginas 1 a 3, 5", "Por link, em outro aparelho", "Aparece na página 4", createHash("sha256").update(base).digest("hex"),
+    "Aparece nas páginas 1 a 3, 5", "Por link de assinatura", "Aparece na página 4", createHash("sha256").update(base).digest("hex"),
     "não tiveram a identidade verificada", "Lei 14.063/2020", "sem certificado ICP-Brasil", "página 1 de 1"]) assert.ok(t[5].includes(trecho), trecho);
   assert.doesNotMatch(t[5], /Quem Não Usou|\?/);
 });

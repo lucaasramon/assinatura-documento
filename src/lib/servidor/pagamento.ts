@@ -3,7 +3,7 @@ import { createHmac, randomInt } from "node:crypto";
 import { and, desc, eq, lt, ne } from "drizzle-orm";
 import { db, documentos, pedidos, type Pix, type StatusPedido } from "@/db";
 import { LIMITES, PRECO_CENTAVOS, site } from "@/lib/site";
-import { avisarErro, avisarPagamento } from "./avisos";
+import { avisarErro, avisarPagamento, semParametros } from "./avisos";
 import { iguais } from "./cofre";
 import { ErroPublico } from "./http";
 
@@ -74,7 +74,7 @@ export async function criarPagamento(documentoId: string, email: string) {
         }),
       });
     } catch (e) {
-      console.error("[pagamento] falha ao gerar Pix", e);
+      console.error("[pagamento] falha ao gerar Pix", semParametros(e));
       await avisarErro({ titulo: "Falha ao gerar o Pix", erro: e });
       await db.update(pedidos).set({ status: "cancelado" }).where(eq(pedidos.codigo, codigo));
       throw new ErroPublico("Não foi possível gerar o Pix agora. Confira o e-mail e tente de novo.", 502);
@@ -138,7 +138,7 @@ export async function conferirPagamentos(documentoId: string) {
     if (!vez.length) continue;
     consultou = true;
     await sincronizarPagamento(p.referenciaExterna!).catch(async (e) => {
-      console.error("[pagamento] falha na consulta", e);
+      console.error("[pagamento] falha na consulta", semParametros(e));
       await avisarErro({ nivel: "aviso", titulo: "Falha ao consultar pagamento no Mercado Pago", erro: e });
     });
   }
@@ -162,7 +162,7 @@ export async function cancelarPendentes(documentoId: string) {
       await mudarStatus(p.codigo, documentoId, "cancelado");
     } catch (e) {
       // Pode já ter sido pago: continua pendente e o webhook registra a situação verdadeira.
-      console.error("[pagamento] falha ao cancelar Pix", e);
+      console.error("[pagamento] falha ao cancelar Pix", semParametros(e));
     }
   }
 }

@@ -1,11 +1,11 @@
 import "server-only";
 import { createSocket } from "node:dgram";
-import { and, eq, lt, ne } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, ne, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
-import { db, documentos, limites } from "@/db";
+import { blocos, db, documentos, limites } from "@/db";
 import type { Estado } from "@/lib/tipos";
 import { lerPessoas } from "./assinantes";
-import { abrirAcesso, apagarArquivo, hash, iguais, lerArquivo } from "./cofre";
+import { abrirAcesso, hash, iguais, lerArquivo } from "./cofre";
 import { ErroPublico } from "./http";
 import { conferirPagamentos } from "./pagamento";
 
@@ -74,16 +74,33 @@ export async function estadoDe(id: string): Promise<Estado> {
   };
 }
 
-export async function apagarDocumento(id: string) {
-  await db.update(documentos).set({ status: "apagado", assinadoRef: null }).where(eq(documentos.id, id));
-  await apagarArquivo(id);
+/** Marca e apaga no mesmo `batch`: ou tudo some, ou o documento continua na fila da limpeza. */
+export async function apagarDocumento(id: string, seVencidoEm?: Date) {
+  await db.batch([
+    // Na limpeza, um pagamento pode ter prorrogado o prazo depois que a lista foi lida.
+    db.update(documentos).set({ status: "apagado", assinadoRef: null })
+      .where(and(eq(documentos.id, id), seVencidoEm && lt(documentos.expiraEm, seVencidoEm))),
+    db.delete(blocos).where(and(eq(blocos.documentoId, id), sql`exists (select 1 from documentos where id = ${id} and status = 'apagado')`)),
+  ]);
 }
 
 export async function limparVencidos(max = 200) {
   const agora = new Date();
   const lista = await db.select({ id: documentos.id }).from(documentos)
     .where(and(ne(documentos.status, "apagado"), lt(documentos.expiraEm, agora))).limit(max);
-  for (const { id } of lista) await apagarDocumento(id);
+  for (const { id } of lista) await apagarDocumento(id, agora);
   await db.delete(limites).where(lt(limites.ate, agora.getTime()));
   return lista.length;
+}
+
+/**
+ * Rede de segurança, uma vez por dia: apaga blocos que tenham sobrado de documentos já apagados. Só olha documentos com
+ * status "apagado" e prazo recente, para não reler a tabela inteira; um documento em envio nunca entra.
+ */
+export async function limparSobras(max = 50) {
+  const semana = new Date(Date.now() - 7 * 86_400_000);
+  const r = await db.delete(blocos).where(inArray(blocos.documentoId, db.select({ id: documentos.id }).from(documentos)
+    .where(and(eq(documentos.status, "apagado"), gt(documentos.expiraEm, semana), sql`exists (select 1 from blocos b where b.documento_id = documentos.id)`))
+    .limit(max)));
+  return r.rowsAffected;
 }

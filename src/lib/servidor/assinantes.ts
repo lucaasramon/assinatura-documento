@@ -76,10 +76,16 @@ export async function apagarAssinatura(id: string, aid: string) {
   ]);
 }
 
-/** Troca o PDF assinado, desde que nenhuma das assinaturas usadas tenha sido apagada enquanto ele era montado. */
-export async function trocarAssinado(id: string, ref: string, usadas: string[]) {
-  const r = await db.update(documentos).set({ assinadoRef: ref })
-    .where(and(eq(documentos.id, id), ...usadas.map((aid) => existe(id, `assinante-${aid}`)))).returning({ id: documentos.id });
+/**
+ * Troca o PDF assinado e apaga o anterior, desde que, enquanto o novo era montado, nenhuma das assinaturas usadas tenha
+ * sido apagada e nenhum outro pedido tenha feito a troca antes.
+ */
+export async function trocarAssinado(id: string, ref: string, usadas: string[], anterior: string | null) {
+  const [r] = await db.batch([
+    db.update(documentos).set({ assinadoRef: ref })
+      .where(and(eq(documentos.id, id), sql`assinado_ref is ${anterior}`, ...usadas.map((aid) => existe(id, `assinante-${aid}`)))).returning({ id: documentos.id }),
+    db.delete(blocos).where(and(eq(blocos.documentoId, id), eq(blocos.conjunto, anterior ?? ""), sql`exists (select 1 from documentos where id = ${id} and assinado_ref = ${ref})`)),
+  ]);
   return r.length > 0;
 }
 

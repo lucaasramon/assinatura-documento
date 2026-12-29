@@ -2,12 +2,14 @@ import "server-only";
 import { inflateSync, constants } from "node:zlib";
 import {
   concatTransformationMatrix, drawObject, popGraphicsState, pushGraphicsState, degrees,
-  EncryptedPDFError, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObject, PDFPage, PDFRef, PDFStream,
+  PDFArray, PDFDict, PDFDocument, PDFDropdown, PDFFont, PDFForm,
+  PDFName, PDFNumber, PDFObject, PDFOptionList, PDFPage, PDFRef, PDFStream, PDFTextField,
 } from "pdf-lib";
 import sharp, { type OutputInfo } from "sharp";
 import { LIMITES } from "@/lib/site";
 import type { Assinante, Posicao } from "@/lib/tipos";
 import { ErroPublico } from "./erro";
+import { comTetos, suspeito } from "./pdf-seguro";
 import { acrescentarRegistro, type NoRegistro } from "./registro";
 
 /**
@@ -86,7 +88,8 @@ export async function limparAssinatura(bytes: Buffer) {
 
 /**
  * Um PDF pequeno pode conter blocos que, descompactados, ocupam gigabytes e derrubam o servidor. O leitor de PDF
- * descompacta os blocos de estrutura (ObjStm e XRef) ao abrir, então eles são medidos antes, com teto.
+ * descompacta os blocos de estrutura (ObjStm e XRef) ao abrir. Esta medição recusa cedo os casos comuns; quem garante o
+ * teto, escrito o arquivo como for, é `comTetos` (pdf-seguro.ts).
  */
 export function medirEstrutura(bytes: Buffer, teto = 60 * 1024 * 1024) {
   const texto = bytes.toString("latin1");
@@ -166,10 +169,102 @@ const numeros = (doc: PDFDocument, o: PDFObject | undefined, qtd: number) => {
   return v.every((x) => x instanceof PDFNumber) ? v.map((x) => (x as PDFNumber).asNumber()) : null;
 };
 
+/**
+ * Conta os itens de uma árvore (páginas ou campos) antes de o pdf-lib percorrê-la. Itens repetidos contam de novo: poucas
+ * linhas de arquivo podem repetir o mesmo galho até virar bilhões de visitas.
+ */
+function conferirArvore(doc: PDFDocument, raiz: PDFObject | undefined, teto: number) {
+  const pilha: (PDFObject | undefined)[] = [raiz];
+  let total = 0;
+  while (pilha.length) {
+    const o = doc.context.lookup(pilha.pop());
+    const filhos = o instanceof PDFDict ? doc.context.lookup(o.get(n("Kids"))) : o;
+    if (!(filhos instanceof PDFArray)) continue;
+    total += filhos.size();
+    if (total > teto) throw suspeito();
+    for (const f of filhos.asArray()) pilha.push(f);
+  }
+}
+
+const TETO = { arvore: 20_000, anotacoes: 200_000, desenhadas: 20_000, campos: 20_000, camposMs: 15_000, letras: 1_000_000 };
+type Gasto = { anotacoes: number; desenhadas: number };
+
+/** Área visível como o pdf.js a calcula na prévia: cantos em qualquer ordem, recorte dentro da página, Carta se faltar. */
+function acertarMedidas(doc: PDFDocument, pagina: PDFPage) {
+  const caixa = (chave: string) => {
+    const v = numeros(doc, pagina.node.getInheritableAttribute(n(chave)), 4);
+    if (!v) return null;
+    const c = [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])];
+    return c[2] > c[0] && c[3] > c[1] ? c : null;
+  };
+  const media = caixa("MediaBox") ?? [0, 0, 612, 792];
+  const corte = caixa("CropBox") ?? media;
+  const v = [Math.max(media[0], corte[0]), Math.max(media[1], corte[1]), Math.min(media[2], corte[2]), Math.min(media[3], corte[3])];
+  const [x0, y0, x1, y1] = v[2] > v[0] && v[3] > v[1] ? v : media;
+  pagina.node.set(n("MediaBox"), doc.context.obj(media));
+  pagina.node.set(n("CropBox"), doc.context.obj([x0, y0, x1, y1]));
+  const giro = pagina.getRotation().angle;
+  if (giro % 90) pagina.setRotation(degrees(0));
+}
+
+/**
+ * Quebra um texto longo antes de entregá-lo ao pdf-lib, que mede o texto inteiro a cada palavra: mil letras levavam
+ * segundos e dez mil não terminavam. Com as linhas prontas e o tamanho da letra definido, o trabalho é proporcional ao texto.
+ */
+function quebrarCampo(campo: PDFTextField, texto: string, fonte: PDFFont) {
+  const { width, height } = campo.acroField.getWidgets()[0].getRectangle();
+  const largura = Math.max(width - 8, 20), espaco = fonte.widthOfTextAtSize(" ", 1);
+  const paragrafos = texto.split(/\r\n|\r|\n/).map((p) => p.split(" ").map((t) => ({ t, l: fonte.widthOfTextAtSize(t, 1) })));
+  let linhas: string[] = [], tamanho = 12;
+  for (; tamanho >= 4; tamanho--) {
+    linhas = [];
+    for (const palavras of paragrafos) {
+      let atual: string[] = [], ocupado = 0;
+      for (const { t, l } of palavras) {
+        if (atual.length && (ocupado + espaco + l) * tamanho > largura) { linhas.push(atual.join(" ")); atual = []; ocupado = 0; }
+        ocupado += (atual.length ? espaco : 0) + l;
+        atual.push(t);
+      }
+      linhas.push(atual.join(" "));
+    }
+    if (linhas.length * tamanho * 1.25 <= height - 6) break;
+  }
+  campo.setText(linhas.join("\n"));
+  campo.setFontSize(Math.max(tamanho, 4));
+}
+
+/** Gera a aparência dos campos que vieram sem ela. Devolve false se algum não pôde ser mostrado. */
+function atualizarCampos(form: PDFForm) {
+  const fonte = form.getDefaultFont(), inicio = Date.now();
+  let letras = 0, todos = true;
+  for (const campo of form.getFields()) {
+    if (Date.now() - inicio > TETO.camposMs) throw suspeito();
+    try {
+      if (!campo.needsAppearancesUpdate()) continue;
+      if (campo instanceof PDFTextField) {
+        const texto = campo.getText() ?? "";
+        if ((letras += texto.length) > TETO.letras) throw suspeito();
+        if (campo.isMultiline() && texto.length > 200) quebrarCampo(campo, texto, fonte);
+      } else if ((campo instanceof PDFOptionList || campo instanceof PDFDropdown) && campo.getOptions().join("").length > 2000) {
+        todos = false;
+        continue;
+      }
+      campo.defaultUpdateAppearances(fonte);
+    } catch (e) {
+      if (e instanceof ErroPublico) throw e;
+      todos = false; // por exemplo, letras que a fonte padrão não tem
+    }
+  }
+  return todos;
+}
+
 /** Desenha na página o que os campos e anotações mostram (formulário preenchido, carimbo), para poder removê-los. */
-function achatarAnotacoes(doc: PDFDocument, pagina: PDFPage) {
+function achatarAnotacoes(doc: PDFDocument, pagina: PDFPage, gasto: Gasto) {
   const lista = doc.context.lookup(pagina.node.get(n("Annots")));
-  if (!(lista instanceof PDFArray)) return;
+  if (!(lista instanceof PDFArray) || !lista.size()) return;
+  // Várias páginas podem apontar para a mesma lista gigante: o teto é do documento.
+  if ((gasto.anotacoes += lista.size()) > TETO.anotacoes) throw suspeito();
+  const { XObject } = pagina.node.normalizedEntries();
   for (const item of lista.asArray()) {
     const a = doc.context.lookup(item);
     if (!(a instanceof PDFDict) || ["Popup", "Link"].includes(nome(a, "Subtype") ?? "")) continue;
@@ -200,7 +295,11 @@ function achatarAnotacoes(doc: PDFDocument, pagina: PDFPage) {
     const sx = Math.abs(r[2] - r[0]) / bw, sy = Math.abs(r[3] - r[1]) / bh;
     aparencia.dict.set(n("Type"), n("XObject"));
     aparencia.dict.set(n("Subtype"), n("Form"));
-    const chave = pagina.node.newXObject("Anot", ref);
+    if (++gasto.desenhadas > TETO.desenhadas) throw suspeito();
+    // Sem newXObject: ele relê todos os nomes da página a cada anotação.
+    let chave = n(`Anot${gasto.desenhadas}`);
+    while (XObject.has(chave)) chave = n(`${chave.decodeText()}x`);
+    XObject.set(chave, ref);
     pagina.pushOperators(
       pushGraphicsState(),
       concatTransformationMatrix(sx, 0, 0, sy, Math.min(r[0], r[2]) - bx * sx, Math.min(r[1], r[3]) - by * sy),
@@ -213,10 +312,22 @@ function achatarAnotacoes(doc: PDFDocument, pagina: PDFPage) {
 const CHAVES_DA_PAGINA = new Set(["Type", "Parent", "MediaBox", "CropBox", "Rotate", "Resources", "Contents", "UserUnit", "Group"]);
 const CHAVES_EXTERNAS = ["F", "FFilter", "FDecodeParms", "Metadata", "PieceInfo", "Ref", "OPI", "AF"];
 
+const comSenha = () => new ErroPublico(`Este PDF está protegido por senha. ${COMO_RESOLVER}`, 422);
+
 async function reconstruirPdf(bytes: Buffer): Promise<Resultado> {
-  medirEstrutura(bytes);
+  try {
+    medirEstrutura(bytes);
+  } catch (e) {
+    // Com senha, os blocos vêm cifrados e parecem danificados. Só a mensagem muda: o arquivo é recusado do mesmo jeito.
+    throw /\/Encrypt\s*(\d+\s+\d+\s+R|<<)/.test(bytes.toString("latin1")) ? comSenha() : e;
+  }
+  return comTetos(() => reconstruir(bytes));
+}
+
+async function reconstruir(bytes: Buffer): Promise<Resultado> {
   try {
     const origem = await PDFDocument.load(bytes, { updateMetadata: false });
+    conferirArvore(origem, origem.catalog.get(n("Pages")), TETO.arvore);
     const total = origem.getPageCount();
     if (!total) throw new Error("sem páginas");
     if (total > LIMITES.paginas) throw new ErroPublico(`O documento tem ${total} páginas. O limite é de ${LIMITES.paginas}.`, 422);
@@ -225,15 +336,23 @@ async function reconstruirPdf(bytes: Buffer): Promise<Resultado> {
 
     const avisos: string[] = [];
     if (assinado) avisos.push("Este documento já tem uma assinatura com certificado digital. Ela continua visível na página, mas deixa de ser verificável no arquivo novo.");
-    if (origem.context.lookup(origem.catalog.get(n("AcroForm"))) instanceof PDFDict) {
+    const formulario = origem.context.lookup(origem.catalog.get(n("AcroForm")));
+    if (formulario instanceof PDFDict) {
+      conferirArvore(origem, formulario.get(n("Fields")), TETO.campos);
+      let mostrados = false;
       try {
-        origem.getForm().updateFieldAppearances();
-      } catch {
+        mostrados = atualizarCampos(origem.getForm());
+      } catch (e) {
+        if (e instanceof ErroPublico) throw e;
+      }
+      if (!mostrados) {
         avisos.push("Alguns campos de formulário podem não aparecer. Confira a prévia antes de pagar.");
       }
     }
+    const gasto: Gasto = { anotacoes: 0, desenhadas: 0 };
     for (const p of origem.getPages()) {
-      achatarAnotacoes(origem, p);
+      acertarMedidas(origem, p);
+      achatarAnotacoes(origem, p, gasto);
       for (const [k] of p.node.entries()) if (!CHAVES_DA_PAGINA.has(k.decodeText())) p.node.delete(k);
     }
 
@@ -246,7 +365,8 @@ async function reconstruirPdf(bytes: Buffer): Promise<Resultado> {
     return { pdf, paginas: total, avisos };
   } catch (e) {
     if (e instanceof ErroPublico) throw e;
-    if (e instanceof EncryptedPDFError) throw new ErroPublico(`Este PDF está protegido por senha. ${COMO_RESOLVER}`, 422);
+    // Pelo texto: os erros do pdf-lib chegam como Error comum, e instanceof EncryptedPDFError é sempre falso.
+    if (e instanceof Error && /is encrypted/.test(e.message)) throw comSenha();
     throw new ErroPublico(`Não foi possível ler este PDF. Ele pode estar danificado. ${COMO_RESOLVER}`, 422);
   }
 }
@@ -263,7 +383,7 @@ export async function aplicarAssinatura(
   for (const { assinatura } of posicoes) {
     if (usadas.has(assinatura)) continue;
     const png = imagens.get(assinatura);
-    if (!png) throw new ErroPublico("Uma das assinaturas colocadas no documento não existe mais. Atualize a página e confira.");
+    if (!png) throw new ErroPublico("Uma das assinaturas colocadas no documento não existe mais. Atualize a página e confira.", 409);
     usadas.set(assinatura, { imagem: await doc.embedPng(png), paginas: new Set() });
   }
   const paginas = doc.getPages();

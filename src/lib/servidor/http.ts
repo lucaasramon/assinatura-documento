@@ -2,7 +2,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db, limites } from "@/db";
-import { avisarErro, semParametros } from "./avisos";
+import { avisarErro, mascarar, semParametros } from "./avisos";
 import { anonimizar } from "./cofre";
 import { ErroPublico } from "./erro";
 
@@ -50,7 +50,7 @@ export function rota<P = object>(fn: (req: Request, params: P) => Promise<Respon
         if (e.status === 503) await avisarErro({ titulo: "Serviço indisponível", erro: e, onde });
         return responder({ erro: e.message }, e.status);
       }
-      console.error(`[${onde}]`, semParametros(e));
+      console.error(`[${mascarar(onde)}]`, semParametros(e));
       await avisarErro({ titulo: "Erro não tratado na rota de API", erro: e, onde });
       return responder({ erro: "Não foi possível concluir agora. Tente novamente em instantes." }, 500);
     }
@@ -91,7 +91,7 @@ function ipDe(req: Request) {
 }
 
 /** Conta no banco, e não em memória, para valer em todas as instâncias do servidor. */
-async function contar(chave: string, max: number, janelaMs: number) {
+async function contar(chave: string, janelaMs: number) {
   const agora = Date.now();
   const [r] = await db
     .insert(limites)
@@ -104,12 +104,21 @@ async function contar(chave: string, max: number, janelaMs: number) {
       },
     })
     .returning({ n: limites.contagem });
-  if (r.n > max) throw new ErroPublico("Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.", 429);
+  return r.n;
 }
+const muitas = () => new ErroPublico("Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.", 429);
 
 const HORA = 3_600_000;
-/** Limite por visitante (o IP é guardado só como código irreversível) e teto geral por dia. */
-export async function limitar(req: Request, acao: string, porHora: number, geralPorDia?: number) {
-  await contar(`${acao}:${anonimizar(ipDe(req))}`, porHora, HORA);
-  if (geralPorDia) await contar(`${acao}:geral`, geralPorDia, 24 * HORA);
+/** Limite por visitante (o IP é guardado só como código irreversível). */
+export async function limitar(req: Request, acao: string, porHora: number) {
+  if ((await contar(`${acao}:${anonimizar(ipDe(req))}`, HORA)) > porHora) throw muitas();
+}
+
+/** Teto por dia, somando todos os visitantes. Chame só depois de validar o pedido, para que pedidos falsos não o esgotem. */
+export async function limitarGeral(acao: string, porDia: number) {
+  const n = await contar(`${acao}:geral`, 24 * HORA);
+  if (n <= porDia) return;
+  // A contagem é única no banco: só o primeiro pedido acima do teto avisa.
+  if (n === porDia + 1) await avisarErro({ nivel: "aviso", titulo: `Teto diário atingido: ${acao}`, erro: `Mais de ${porDia} em 24 horas. Novos pedidos estão sendo recusados.` });
+  throw muitas();
 }

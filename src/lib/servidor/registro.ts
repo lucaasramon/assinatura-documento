@@ -10,7 +10,7 @@ const [L, A] = [595.28, 841.89]; // A4
 const MARGEM = 50, RODAPE = 60, LARGURA = L - 2 * MARGEM;
 const CAIXA = { l: 130, a: 56 };
 const PRETO = rgb(0.1, 0.12, 0.16), CINZA = rgb(0.38, 0.41, 0.47), LINHA = rgb(0.85, 0.87, 0.9);
-const ORIGEM = { aqui: "No navegador de quem enviou", link: "Por link, em outro aparelho" };
+const ORIGEM = { aqui: "No navegador de quem enviou", link: "Por link de assinatura" };
 const SEM_DECOMPOSICAO: Record<string, string> = { Ł: "L", ł: "l", Đ: "D", đ: "d", Ħ: "H", ħ: "h", ı: "i" };
 
 const formato = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "medium" });
@@ -115,7 +115,7 @@ export async function acrescentarRegistro(doc: PDFDocument, base: Uint8Array, no
     ...(perdeu ? ["Letras que esta página não consegue mostrar aparecem como \"?\"."] : []),
   ].map((t) => preparar(t, 9, LARGURA, normal, CINZA));
   const codigo = [
-    preparar("Código SHA-256 do PDF preparado por este site, sem as assinaturas (não é o do arquivo original enviado)", 9, LARGURA, normal, CINZA),
+    preparar("Código SHA-256 do documento como foi refeito por este site, antes das assinaturas. Não é o código do arquivo original enviado, que é diferente.", 9, LARGURA, normal, CINZA),
     preparar(createHash("sha256").update(base).digest("hex"), 10),
   ];
   reservar(altura(codigo) + altura(notas) + 32);

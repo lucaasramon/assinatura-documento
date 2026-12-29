@@ -1,8 +1,9 @@
 import "server-only";
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db, blocos } from "@/db";
 import { LIMITES } from "@/lib/site";
+import { ErroPublico } from "./erro";
 
 /**
  * Cofre dos arquivos. Cada documento tem a própria chave AES-256-GCM, derivada de duas metades: o segredo do
@@ -51,12 +52,16 @@ export function decifrar(a: Acesso, conjunto: string, indice: number, dados: Uin
   return Buffer.concat([d.update(b.subarray(28)), d.final()]);
 }
 
-export async function guardarBloco(a: Acesso, conjunto: string, indice: number, dados: Uint8Array) {
-  const cifrado = cifrar(a, conjunto, indice, dados);
-  await db
-    .insert(blocos)
-    .values({ documentoId: a.id, conjunto, indice, dados: cifrado })
-    .onConflictDoUpdate({ target: [blocos.documentoId, blocos.conjunto, blocos.indice], set: { dados: cifrado } });
+/**
+ * O status é conferido na própria gravação: entre abrir o documento e chegar aqui, ele pode ter sido apagado ou concluído,
+ * e um bloco gravado depois disso ficaria para trás.
+ */
+export async function guardarBloco(a: Acesso, conjunto: string, indice: number, dados: Uint8Array, soEnviando = false) {
+  const status = soEnviando ? sql`status = 'enviando'` : sql`status <> 'apagado'`;
+  const r = await db.run(sql`insert into blocos (documento_id, conjunto, indice, dados)
+    select ${a.id}, ${conjunto}, ${indice}, ${cifrar(a, conjunto, indice, dados)} where exists (select 1 from documentos where id = ${a.id} and ${status})
+    on conflict (documento_id, conjunto, indice) do update set dados = excluded.dados`);
+  if (!r.rowsAffected) throw new ErroPublico("Este envio já foi concluído ou o documento foi apagado.", 409);
 }
 
 export async function guardarArquivo(a: Acesso, conjunto: string, dados: Uint8Array) {

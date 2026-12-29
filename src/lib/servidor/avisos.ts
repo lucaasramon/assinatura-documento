@@ -19,11 +19,12 @@ function ambiente() {
 }
 
 /** Tira o que pode identificar alguém ou um documento e corta textos longos. */
-function limpar(texto: string, max = 400) {
+export function mascarar(texto: string, max = 400) {
   const t = texto
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "<e-mail>")
     .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, "<cpf>")
     .replace(/(\/(?:assinar|documentos|convites?)\/)[\w-]{22}/g, "$1<id>")
+    .replace(/#[\w-]{43}(?![\w-])/g, "#<código>") // código de um link de assinatura
     .replace(/\s+/g, " ")
     .trim();
   return t.length > max ? `${t.slice(0, max)}…` : t;
@@ -71,8 +72,8 @@ export async function avisarErro(a: {
   onde?: string;
 }) {
   const causa = semParametros(a.erro);
-  const titulo = limpar(a.titulo, 150);
-  const detalhe = causa ? limpar(causa instanceof Error ? causa.message : String(causa)) : "";
+  const titulo = mascarar(a.titulo, 150);
+  const detalhe = causa ? mascarar(causa instanceof Error ? causa.message : String(causa)) : "";
   const chave = `${titulo}|${detalhe.slice(0, 120)}`;
   const agora = Date.now();
   const anterior = vistos.get(chave);
@@ -87,7 +88,7 @@ export async function avisarErro(a: {
   const [icone, cor] = a.nivel === "aviso" ? ["🟡", "#f79009"] : ["🔴", "#d92d20"];
   const rodape = [
     site.nome,
-    a.onde && `\`${escapar(limpar(a.onde, 120))}\``,
+    a.onde && `\`${escapar(mascarar(a.onde, 120))}\``,
     repetidos > 0 && `+${repetidos} ocorrência(s) desde o último aviso`,
   ].filter(Boolean).join(" · ");
   await enviar(`${icone} ${ambiente().rotulo}${escapar(titulo)}`, cor, escapar(detalhe), rodape);

@@ -35,15 +35,14 @@ export const POST = rota<{ id: string }>(async (req, { id }) => {
     const png = await lerImagem(acesso, aid);
     if (png) imagens.set(aid, png);
   }
-  // Recusa com 400 as posições de uma assinatura que não está em `imagens`.
+  // Recusa com 409 as posições de uma assinatura que não está em `imagens`.
   const pdf = await aplicarAssinatura(base, imagens, posicoes, registro ? { nome: nome?.toString("utf8") ?? "documento", assinantes: usadas } : undefined);
   // Grava em um conjunto novo e só então troca: um pedido simultâneo nunca mistura dois arquivos.
   const ref = `assinado-${randomBytes(6).toString("hex")}`;
   await guardarArquivo(acesso, ref, pdf);
-  if (!(await trocarAssinado(id, ref, usadas.map((a) => a.id)))) {
+  if (!(await trocarAssinado(id, ref, usadas.map((a) => a.id), doc.assinadoRef))) {
     await apagarArquivo(id, ref);
-    throw new ErroPublico("Uma das assinaturas foi apagada agora há pouco. Atualize a página e confira.", 409);
+    throw new ErroPublico("O documento mudou enquanto era montado. Atualize a página, confira as assinaturas e tente de novo.", 409);
   }
-  if (doc.assinadoRef) await apagarArquivo(id, doc.assinadoRef);
   return responder({ ok: true });
 });

@@ -19,7 +19,10 @@ export const POST = rota<{ id: string }>(async (_, { id }) => {
     const { pdf, paginas, avisos } = await inspecionar(recebido, doc.tipo);
     await guardarArquivo(acesso, "base", pdf);
     await apagarArquivo(id, "recebido");
-    await db.update(documentos).set({ status: "pronto", paginas, avisos }).where(eq(documentos.id, id));
+    // Se o documento foi apagado durante a inspeção, continua apagado.
+    const pronto = await db.update(documentos).set({ status: "pronto", paginas, avisos })
+      .where(and(eq(documentos.id, id), eq(documentos.status, "processando"))).returning({ id: documentos.id });
+    if (!pronto.length) throw new ErroPublico("Este documento foi apagado.", 404);
     return responder({ ok: true });
   } catch (e) {
     await apagarDocumento(id);
