@@ -20,7 +20,7 @@ export default function Pagina() {
       <h2>Por quanto tempo</h2>
       <p>O documento, os nomes e as assinaturas ficam acessíveis por {LIMITES.horasDisponivel} horas depois do envio ou do pagamento, o que vier por último. Depois disso o acesso é encerrado e tudo isso é apagado na limpeza seguinte, feita ao menos uma vez por dia. Você pode apagar tudo antes, na própria tela do documento. O registro do pagamento (e-mail, valor, data e código) é mantido para fins fiscais e de atendimento.</p>
       <h2>Cookies</h2>
-      <p>Usamos um único cookie por documento, necessário para que você consiga abri-lo. Não usamos cookies de publicidade nem de rastreamento.</p>
+      <p>Usamos um único cookie por documento, necessário para que você consiga abri-lo. Não usamos cookies de publicidade nem de rastreamento. Enquanto você posiciona as assinaturas, a posição de cada uma fica guardada na própria aba do navegador, sem nomes nem imagens, e some quando a aba é fechada.</p>
       {CLARITY_ID && <>
         <h2>Estatísticas de uso</h2>
         <p>Nas páginas públicas, como a inicial e as de ajuda, usamos o Microsoft Clarity, que registra cliques e rolagem e grava a navegação na tela. Serve para entender o que confunde e melhorar o site. Os textos da página são ocultados na gravação, e o Clarity é configurado para funcionar sem cookies.</p>

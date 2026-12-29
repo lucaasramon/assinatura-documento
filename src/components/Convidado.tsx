@@ -51,8 +51,9 @@ export function Convidado({ id }: { id: string }) {
       const status = e instanceof ErroApi ? e.status : 0;
       if (status === 0 || status >= 500) incerto.current = codigo;
       if (status === 404) {
-        const talvez = incerto.current === codigo; // o link pode ter sido usado pela nossa própria tentativa anterior
-        setFalha({ texto: talvez ? "Sua assinatura pode já ter sido recebida. Confirme com quem enviou o link." : msg(e), definitiva: true, talvez });
+        // O link pode ter sido usado por esta própria pessoa: em uma tentativa que falhou, ou porque o navegador reenviou o pedido sozinho.
+        const talvez = incerto.current === codigo;
+        setFalha({ texto: talvez ? "Sua assinatura pode já ter sido recebida. Confirme com quem enviou o link." : `${msg(e)} Se foi você quem acabou de assinar, sua assinatura pode já ter sido recebida: confirme com quem enviou o link.`, definitiva: true, talvez });
       } else setErro(msg(e));
     } finally { setOcupado(false); }
   }
